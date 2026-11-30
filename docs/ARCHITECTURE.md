@@ -60,11 +60,11 @@ firmware/                  small input scan and BC1 sketch, no display driver
 
 Each GUI or CLI instance owns a `ControllerSession`. The session owns the
 canonical profile, effective RGBW and GM, patch-fader position and internal
-preset ownership. `CueEngine` derives its patch from the profile and owns DMX
-cue envelopes, merge and rendering. Frontends read the engine through the
-session. `OutputSession` owns the explicit Art-Net destination, packet sending
-and cleanup. Core never includes wxWidgets or Arduino. CMake registers sources
-explicitly.
+preset ownership. The session compiles the effective patch from the profile and
+configures `CueEngine`, which owns DMX cue envelopes, merge and rendering.
+Frontends read the engine through the session. `OutputSession` owns the explicit
+Art-Net destination, packet sending and cleanup. Core never includes wxWidgets
+or Arduino. CMake registers sources explicitly.
 
 ```text
 Native / WebView -> ControllerActions -+
@@ -74,6 +74,11 @@ Uno -> BC1 parser + connection --------+                         |
                                                                  +-> BC1 STATE -> Uno
                                                                  +-> CueEngine -> DMX frames -> OutputSession -> Art-Net
 ```
+
+Internal preset selection follows control ownership. With Kill off, taking the
+last control owned by an older preset clears its selection, including during a
+fade. Presets that still own disjoint targets can remain selected together;
+levels, fade timing and stale Flash release retain per-target ownership rules.
 
 ## Control input
 
@@ -127,11 +132,6 @@ for the planned GUI connection lifecycle and wx event dispatch.
 Device discovery, configurable mapping, per-source holds, remote feedback and
 additional transports are deferred until an integration needs them. Commands
 and physical observations add no fields to portable profiles or recovery.
-
-Internal preset selection follows control ownership. With Kill off, taking the
-last control owned by an older preset clears its selection, including during a
-fade. Presets that still own disjoint targets can remain selected together;
-levels, fade timing and stale Flash release retain per-target ownership rules.
 
 ## Patch and merge
 
