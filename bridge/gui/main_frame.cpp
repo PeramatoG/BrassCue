@@ -106,17 +106,18 @@ class MainFrame final : public wxFrame {
     brasscue::ControllerActions Actions() {
         brasscue::ControllerActions actions;
         actions.encoder_delta = [this](std::size_t i, int delta) {
-            session_.encoder_delta(i, delta, Now());
+            if (!session_.apply(brasscue::EncoderDelta{i, delta}, Now()))
+                return;
             display_.encoder_changed(i, session_.state().rgbw.at(i), Now());
             RefreshView();
         };
         actions.fader = [this](std::uint8_t value) {
-            session_.fader(value, Now());
-            RefreshView();
+            if (session_.apply(brasscue::SetFader{value}, Now()))
+                RefreshView();
         };
         actions.button = [this](std::size_t i, bool down) {
-            session_.button(i, down, Now());
-            RefreshView();
+            if (session_.apply(brasscue::ButtonEdge{i, down}, Now()))
+                RefreshView();
         };
         actions.edit = [this](int element) { Edit(element); };
         actions.release = [this] { session_.release_all(Now()); };

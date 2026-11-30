@@ -13,6 +13,7 @@ bridge/src/
   assignment_editor.hpp    pure table-row parsing and lossless unit edits
   utf8.hpp                 strict persisted-label validation
   controller_session.hpp   authoritative effective State and event coordination
+  control_input.hpp        device-independent manual commands after source mapping
   control_values.hpp       typed logical controls and preset targets
   internal_presets.hpp     LTP control ownership, interpolation and takeover
   cue_engine.hpp           derived cue state, fades, HTP and DMX snapshots
@@ -24,7 +25,7 @@ bridge/src/
   recovery_store.*         validated durable generations and crash-released writer lock
   session_autosave.*       debounce, transition checkpoints and bounded retry policy
   serial_protocol.hpp      BC1 record parsing and STATE serialization
-  serial_session.hpp       handshake timing and bounded line receiver
+  serial_session.hpp       handshake timing, bounded lines and BC1 fader observation
   serial_port_win.hpp      Windows COM I/O
   network_config.hpp       mask-aware portable destination policy
   network_interfaces.*     active IPv4 adapter enumeration
@@ -57,17 +58,80 @@ bridge/tests/              pure native unit/integration tests
 firmware/                  small input scan and BC1 sketch, no display driver
 ```
 
-GUI and CLI own a `ControllerSession`. Its profile and live State are private;
-all changes go through session methods. CueEngine configuration is derived from
-that profile and exposed read-only to frontends. There are no parallel old
-single-channel/FaderRole/ButtonAction profiles. BC1 STATE remains the historical
-five raw bytes; room cues are host-owned and do not extend the wire protocol.
-Core never includes wxWidgets or Arduino. CMake registers sources explicitly.
+Each GUI or CLI instance owns a `ControllerSession`. The session owns the
+canonical profile, effective RGBW and GM, patch-fader position and internal
+preset ownership. The session compiles the effective patch from the profile and
+configures `CueEngine`, which owns DMX cue envelopes, merge and rendering.
+Frontends read the engine through the session. `OutputSession` owns the explicit
+Art-Net destination, packet sending and cleanup. Core never includes wxWidgets
+or Arduino. CMake registers sources explicitly.
+
+```text
+Native / WebView -> ControllerActions -+
+CLI simulator -------------------------+-> ControlInput -> ControllerSession
+Uno -> BC1 parser + connection --------+                         |
+                                                                 +-> ViewSnapshot -> GUI
+                                                                 +-> BC1 STATE -> Uno
+                                                                 +-> CueEngine -> DMX frames -> OutputSession -> Art-Net
+```
 
 Internal preset selection follows control ownership. With Kill off, taking the
 last control owned by an older preset clears its selection, including during a
 fade. Presets that still own disjoint targets can remain selected together;
 levels, fade timing and stale Flash release retain per-target ownership rules.
+
+## Control input
+
+The CLI and GUI coordinator submit the same small C++17 `ControlInput` value
+type to `ControllerSession::apply` with monotonic time. Commands address the
+current profile's encoder slots (0–3), fader or button slots (0–2). Absolute
+encoder and fader values are integers in 0–255. Relative encoder steps are
+signed integers in −255..255 and clamp against the effective value at the
+command time. Button down and up are distinct edges. The session rejects
+invalid indices and values before advancing state. Valid commands reuse its
+manual movement, preset takeover and cue paths, including the active profile's
+GM or patch role for the fader.
+
+The BC1 parser maps `ENC`, `BTN` and `GM` directly to these commands. Serial
+framing, READY/ACK, handshake and STATE serialization belong to the connection.
+It also records the last physical fader observation and applies `--ignore-gm`
+before dispatch. BC1 STATE retains the five raw RGBW/master values. Native and
+web panels keep their existing callbacks and gestures through `ControllerActions`
+and display the same `ViewSnapshot`. Adapters dispatch on the session's owning
+thread or through the existing frontend synchronization.
+
+The serial loop accepts spontaneous READY and sends HELLO once after 2500 ms
+if needed. It suppresses READY duplicates less than 1000 ms apart. A later
+READY resynchronizes STATE and releases pressed Flash cues. Serial ports
+require an explicit reopen. See the [GUI COM plan](SERIAL_PROTOCOL.md#next-step-for-gui-com-support)
+for the planned GUI connection lifecycle and wx event dispatch.
+
+## Extending input and output
+
+- **Input mapping.** A MIDI adapter can decode the specific controller's
+  absolute values, signed encoder format and press/release conventions, then
+  map those controls to `ControlInput`. Keep MIDI addresses and source identity
+  with the connection or application routing. The profile already assigns local
+  slots to internal targets and DMX patches. When multiple surfaces are added,
+  the dispatcher can track holds by source and slot, forwarding the first down
+  and last up for a shared button and releasing that source's holds on disconnect.
+- **Action and state outputs.** A future MIDI or OSC action adapter connects at
+  the application's command dispatch, where a mapping can route a gesture to
+  the local controller, a remote command, or both. State destinations read
+  effective levels and selections after commands or timer advances. Art-Net
+  consumes the rendered DMX snapshot through `OutputSession`. A future sACN
+  sender could consume the same frames, while an OSC destination can use
+  logical state or mapped actions.
+- **Feedback.** Treat incoming remote state as an observation associated with
+  its connection. It can update a display or drive physical feedback through a
+  future feedback path. If an integration makes a remote value authoritative,
+  define its ownership and carry its origin through routing so a received
+  update or device echo cannot reissue the outbound command. BC1 STATE and GUI
+  snapshots already project state separately from manual input.
+
+Device discovery, configurable mapping, per-source holds, remote feedback and
+additional transports are deferred until an integration needs them. Commands
+and physical observations add no fields to portable profiles or recovery.
 
 ## Patch and merge
 
@@ -130,10 +194,10 @@ holds. Configuration commits reset ownership, preserving control values; GUI
 open/reset starts RGBW zero, GM 255, output OFF. Changing GM to patch initializes
 logical GM to 255; patch to GM adopts the patch position.
 
-BC1 physical fader observations are separate from the effective GM; buttons do
-not move a nonmotorized physical fader. Current device input takes over on its
-next accepted event. A future measured pickup policy should ignore physical
-movement until it crosses the effective GM, with tolerance/hysteresis reviewed
+BC1 keeps the observed physical fader position independent of the effective GM.
+Current device input takes over on its next accepted event. A future measured
+pickup policy should ignore physical movement until it crosses the effective GM,
+with tolerance/hysteresis reviewed
 on actual hardware. No motor, pinout or physical display driver is implied.
 
 The console `load` command is a live configuration edit: it preserves raw control
@@ -144,12 +208,6 @@ redirect CLI output. Retired patch addresses still follow the cleanup policy.
 
 Art-Net is opt-in; no discovery or implicit broadcast. Output uses one coherent
 snapshot per tick (approximately 25 Hz), including while console input is idle.
-The serial loop preserves spontaneous READY, a single HELLO after 2500 ms if
-needed, and suppression of READY duplicates less than 1000 ms apart. A later
-READY resynchronizes STATE and releases pressed Flash cues. `--ignore-gm` still
-ignores device GM events. Serial ports are not automatically reopened. See the
-[GUI COM plan](SERIAL_PROTOCOL.md#next-step-for-gui-com-support) for the shared
-connection lifecycle and the wx event dispatch boundary.
 
 Full snapshots clear removed channels. A removed universe gets one all-zero
 packet. Stop, target change and normal process exit attempt zero frames for all

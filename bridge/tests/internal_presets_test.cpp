@@ -1,6 +1,7 @@
 // BrassCue - GPL-3.0. Deterministic preset selection, transitions and manual priority.
 #include "../src/controller_session.hpp"
 #include "../src/profile_io.hpp"
+#include "../src/serial_protocol.hpp"
 #include "check.hpp"
 int main() {
     using namespace brasscue;
@@ -93,11 +94,6 @@ int main() {
     s.button(0, true, 0);
     s.button(0, false, 0);
     CHECK(s.state().rgbw[0] == 11); // Older command cannot overwrite latest owner on release.
-    CHECK(!s.physical_fader());
-    s.event({EventType::Grandmaster, 0, 90}, false, 0);
-    CHECK(s.physical_fader() == 90);
-    s.button(2, true, 0);
-    CHECK(s.state().master == 0 && s.physical_fader() == 90);
     ControllerSession patch_session;
     auto patch_profile = patch_session.profile();
     patch_profile.fader.grandmaster = false;
