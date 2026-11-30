@@ -49,10 +49,10 @@ int main() {
           half.buttons[1].selected);
     CHECK(half.screen.color[0] == 128);
     for (int i = 0; i < 300; ++i)
-        s.event({EventType::Encoder, 0, 1}, false, 0);
+        CHECK(s.apply(EncoderDelta{0, 1}, 0));
     CHECK(s.state().rgbw[0] == 255);
     for (int i = 0; i < 300; ++i)
-        s.event({EventType::Encoder, 0, -1}, false, 0);
+        CHECK(s.apply(EncoderDelta{0, -1}, 0));
     CHECK(s.state().rgbw[0] == 0);
     // A fade handoff with Kill off must invalidate the old button in both renderers.
     auto timed = s.profile();

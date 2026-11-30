@@ -1,10 +1,9 @@
-// BrassCue - GPL-3.0. Authoritative effective values, physical input and shared event boundary.
+// BrassCue - GPL-3.0. Authoritative effective values and shared control input.
 #pragma once
+#include "control_input.hpp"
 #include "controller_profile.hpp"
 #include "cue_engine.hpp"
 #include "internal_presets.hpp"
-#include "serial_protocol.hpp"
-#include <optional>
 namespace brasscue {
 class ControllerSession {
   public:
@@ -25,9 +24,6 @@ class ControllerSession {
     }
     std::uint8_t fader_value() const {
         return profile_.fader.grandmaster ? state_.master : patch_fader_;
-    }
-    std::optional<std::uint8_t> physical_fader() const {
-        return physical_fader_;
     }
     void network(const std::string &ip, bool broadcast, const std::string &interface_id = {}) {
         auto p = profile_;
@@ -147,34 +143,36 @@ class ControllerSession {
         engine_.release_all(now);
         sync_values();
     }
-    bool event(const DeviceEvent &e, bool ignore_gm, std::uint64_t now) {
-        advance(now);
-        if (e.type == EventType::Button) {
-            if (e.index < 0 || e.index >= 3 || e.value < 0 || e.value > 1)
-                return false;
-            button(e.index, e.value != 0, now);
-            return true;
-        }
-        if (e.type == EventType::Grandmaster) {
-            if (e.value < 0 || e.value > 255)
-                return false;
-            physical_fader_ = std::uint8_t(e.value);
-            if (ignore_gm)
-                return false;
-            fader(std::uint8_t(e.value), now);
-            return true;
-        }
-        if (e.type == EventType::Encoder) {
-            if (e.index < 0 || e.index >= 4 || (e.value != 1 && e.value != -1))
-                return false;
-            const auto value = std::clamp(int(state_.rgbw[e.index]) + e.value, 0, 255);
-            encoder(e.index, std::uint8_t(value), now);
-            return true;
-        }
-        return false;
+    // Returns whether the command was valid, including repeated edges and clamped moves.
+    bool apply(const ControlInput &input, std::uint64_t now) {
+        return std::visit([&](const auto &command) { return apply_input(command, now); }, input);
     }
 
   private:
+    bool apply_input(const SetEncoder &input, std::uint64_t now) {
+        if (input.index >= state_.rgbw.size() || input.value < 0 || input.value > 255)
+            return false;
+        encoder(input.index, static_cast<std::uint8_t>(input.value), now);
+        return true;
+    }
+    bool apply_input(const EncoderDelta &input, std::uint64_t now) {
+        if (input.index >= state_.rgbw.size() || input.steps < -255 || input.steps > 255)
+            return false;
+        encoder_delta(input.index, input.steps, now);
+        return true;
+    }
+    bool apply_input(const SetFader &input, std::uint64_t now) {
+        if (input.value < 0 || input.value > 255)
+            return false;
+        fader(static_cast<std::uint8_t>(input.value), now);
+        return true;
+    }
+    bool apply_input(const ButtonEdge &input, std::uint64_t now) {
+        if (input.index >= profile_.buttons.size())
+            return false;
+        button(input.index, input.down, now);
+        return true;
+    }
     bool dmx_selected() const {
         for (std::size_t i = 0; i < 3; ++i)
             if (profile_.buttons[i].action == ButtonActionKind::DmxCue &&
@@ -194,6 +192,5 @@ class ControllerSession {
     State state_;
     CueEngine engine_;
     InternalPresets presets_;
-    std::optional<std::uint8_t> physical_fader_;
 };
 } // namespace brasscue

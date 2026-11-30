@@ -57,7 +57,6 @@ int main() {
     auto stable = RoundTrip(s, 20);
     CHECK(stable.state().rgbw == s.state().rgbw && stable.state().master == 137);
     CHECK(stable.engine().render(0) == s.engine().render(20));
-    CHECK(!stable.physical_fader());
     for (unsigned i = 0; i < 3; ++i) {
         ControllerSession preset;
         preset.fader(73);

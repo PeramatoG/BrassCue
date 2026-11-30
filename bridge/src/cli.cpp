@@ -128,6 +128,7 @@ int run_serial(const std::string &port, OutputSession *udp, const std::string &t
     // The Uno announces READY after resetting when the COM port opens.
     // Only request HELLO if that spontaneous announcement never arrives.
     brasscue::SerialHandshake handshake(now_ms());
+    brasscue::Bc1Input device_input(ignore_gm);
     std::string line, last_state;
     const auto send_state = [&] {
         const auto message = brasscue::serialize_state(session.state());
@@ -146,25 +147,27 @@ int run_serial(const std::string &port, OutputSession *udp, const std::string &t
                 break;
         }
         while (serial.read_line(line)) {
-            brasscue::DeviceEvent event;
-            if (!brasscue::parse_device_message(line, event)) {
+            brasscue::Bc1Record record;
+            if (!brasscue::parse_device_message(line, record)) {
                 // Old diagnostic messages and noise are intentionally ignored.
                 continue;
             }
-            if (event.type == brasscue::EventType::Ready) {
+            if (std::holds_alternative<brasscue::Bc1Ready>(record)) {
                 if (!handshake.ready(now_ms()))
                     continue;
                 session.release_all(now_ms());
                 last_state.clear();
                 send_state();
                 std::cout << "Arduino ready: sent initial RGBW/master state.\n";
-            } else if (event.type == brasscue::EventType::StateAck) {
+            } else if (std::holds_alternative<brasscue::Bc1StateAck>(record)) {
                 std::cout << "Arduino acknowledged state.\n";
             } else if (handshake.connected()) {
-                if (event.type == brasscue::EventType::Button) {
-                    std::cout << "Button " << event.index << (event.value ? " DOWN\n" : " UP\n");
-                }
-                if (session.event(event, ignore_gm, now_ms())) {
+                const auto input = device_input.control(record);
+                if (!input)
+                    continue;
+                if (const auto *edge = std::get_if<brasscue::ButtonEdge>(&*input))
+                    std::cout << "Button " << edge->index << (edge->down ? " DOWN\n" : " UP\n");
+                if (session.apply(*input, now_ms())) {
                     show(session);
                     send_state();
                     if (udp) {
@@ -282,7 +285,7 @@ int run_cli(int argc, char **argv) {
             if (command == "btn") {
                 unsigned index = 0, down = 0;
                 if ((input >> index >> down) && index < 3 && down < 2 && !(input >> trailing)) {
-                    session.button(index, down != 0, now_ms());
+                    session.apply(brasscue::ButtonEdge{index, down != 0}, now_ms());
                     emit();
                 } else
                     std::cout << "Expected btn <0..2> <0|1>\n";
@@ -298,12 +301,12 @@ int run_cli(int argc, char **argv) {
                 continue;
             }
             try {
-                const auto v = static_cast<std::uint8_t>(parse_uint(value, 255));
+                const auto v = static_cast<int>(parse_uint(value, 255));
                 if (command == "m")
-                    session.fader(v, now_ms());
+                    session.apply(brasscue::SetFader{v}, now_ms());
                 else {
                     const auto channel = std::string("rgbw").find(command[0]);
-                    session.encoder(channel, v, now_ms());
+                    session.apply(brasscue::SetEncoder{channel, v}, now_ms());
                 }
                 show(session);
                 emit();
