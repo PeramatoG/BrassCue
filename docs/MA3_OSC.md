@@ -93,7 +93,7 @@ of the shell in use, or enter the unescaped command in the dialog.
 The OSC codec uses MIT-licensed oscpack 1.1.0, which provides the binary
 encoding and supported argument types. BrassCue validates packet sizes, string
 padding, addresses and allowed tags before calling the decoder. CMake prefers
-installed oscpack (on Windows, `vcpkg install oscpack:x64-windows --classic`).
+installed oscpack (on Windows, `vcpkg install oscpack:x64-windows-static-md --classic`).
 Without an installed package, CMake fetches the same hash-pinned release and
 builds only its codec sources. For offline builds, supply an extracted copy
 with `FETCHCONTENT_SOURCE_DIR_OSCPACK`.

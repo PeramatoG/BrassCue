@@ -49,7 +49,7 @@ jobs:
       - name: Classic vcpkg wxWidgets and oscpack
         shell: pwsh
         run: |
-          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install wxwidgets:x64-windows oscpack:x64-windows --classic
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install wxwidgets:x64-windows oscpack:x64-windows-static-md --classic
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Save verified wxWidgets dependencies
         if: steps.wx-cache.outputs.cache-hit != 'true'

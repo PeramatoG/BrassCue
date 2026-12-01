@@ -1,11 +1,19 @@
 # Prefer the installed classic vcpkg or system package when available.
-find_path(BRASSCUE_OSCPACK_INCLUDE osc/OscReceivedElements.h PATH_SUFFIXES oscpack)
 if(WIN32 AND VCPKG_TARGET_TRIPLET)
+  set(brasscue_oscpack_triplet "${VCPKG_TARGET_TRIPLET}")
+  if(VCPKG_TARGET_TRIPLET STREQUAL "x64-windows")
+    # oscpack supports static linkage with the same dynamic CRT as wxWidgets.
+    set(brasscue_oscpack_triplet x64-windows-static-md)
+  endif()
+  set(brasscue_oscpack_root "${VCPKG_INSTALLED_DIR}/${brasscue_oscpack_triplet}")
+  find_path(BRASSCUE_OSCPACK_INCLUDE osc/OscReceivedElements.h
+    PATHS "${brasscue_oscpack_root}/include" PATH_SUFFIXES oscpack NO_DEFAULT_PATH)
   find_library(BRASSCUE_OSCPACK_RELEASE oscpack
-    PATHS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib" NO_DEFAULT_PATH)
+    PATHS "${brasscue_oscpack_root}/lib" NO_DEFAULT_PATH)
   find_library(BRASSCUE_OSCPACK_DEBUG oscpack
-    PATHS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/lib" NO_DEFAULT_PATH)
+    PATHS "${brasscue_oscpack_root}/debug/lib" NO_DEFAULT_PATH)
 elseif(NOT WIN32)
+  find_path(BRASSCUE_OSCPACK_INCLUDE osc/OscReceivedElements.h PATH_SUFFIXES oscpack)
   find_library(BRASSCUE_OSCPACK_RELEASE oscpack)
 endif()
 if(BRASSCUE_OSCPACK_INCLUDE AND BRASSCUE_OSCPACK_RELEASE AND
