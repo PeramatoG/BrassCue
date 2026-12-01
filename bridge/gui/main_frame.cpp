@@ -6,6 +6,7 @@
 #include "../src/session_autosave.hpp"
 #include "dark_theme.hpp"
 #include "network_panel.hpp"
+#include "osc_dialog.hpp"
 #include "panel_host.hpp"
 #include "profile_commit.hpp"
 #include "profile_editor.hpp"
@@ -152,6 +153,10 @@ class MainFrame final : public wxFrame {
         Bind(
             wxEVT_MENU, [this](wxCommandEvent &e) { panel_->PreferNative(e.IsChecked()); }, native);
 #endif
+        auto *tools = new wxMenu;
+        const auto osc = tools->Append(wxID_ANY, "OSC diagnostics...");
+        bar->Append(tools, "&Tools");
+        Bind(wxEVT_MENU, [this](wxCommandEvent &) { ShowOscDiagnostics(this); }, osc->GetId());
         SetMenuBar(bar);
         Bind(
             wxEVT_MENU,

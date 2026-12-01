@@ -16,7 +16,7 @@
 
 ## Desktop Bridge
 - Use C++17 and CMake for now; keep dependencies small and justified.
-- Art-Net is the first output transport. MIDI, OSC and sACN are potential future outputs, not current features.
+- Art-Net owns DMX output. MA3 OSC diagnostics have an independent opt-in lifecycle. Keep received OSC messages separate from local control commands.
 - Separate controller state, transport serialization, and user interaction.
 - Do not send Art-Net by default. Require an explicit target IP when running the simulator.
 - ControllerSession owns one canonical profile and live 8-bit RGBW/fader State; CueEngine is derived. Test scaling, patch, cues and ArtDmx serialization.
