@@ -58,6 +58,9 @@ An opt-in local wxWebView panel shares the C++ state and retains native fallback
 Multi-universe profiles can be imported/exported without saving live output.
 GUI starts in simulation with Art-Net OFF.
 
+Use **Tools → OSC diagnostics** for opt-in grandMA3 communication, or the
+headless `brasscue-osc` executable. See the [OSC setup and loopback guide](docs/MA3_OSC.md).
+
 See [GUI builds and manual checks](docs/GUI.md),
 [architecture and output contracts](docs/ARCHITECTURE.md),
 [portable profiles v3 / v1-v2 migration](docs/PROFILES.md),

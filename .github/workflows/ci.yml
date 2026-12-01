@@ -41,14 +41,15 @@ jobs:
           path: |
             ${{ steps.vcpkg.outputs.root }}/installed
             ${{ steps.vcpkg.outputs.root }}/downloads
-          key: windows-wxwidgets-classic-${{ steps.vcpkg.outputs.revision }}-v1
+          key: windows-wxwidgets-classic-${{ steps.vcpkg.outputs.revision }}-v2
+          restore-keys: windows-wxwidgets-classic-${{ steps.vcpkg.outputs.revision }}-v1
       - name: Prime checksum-verified official source cache
         shell: pwsh
         run: ./scripts/prime_vcpkg_sources.ps1 -VcpkgRoot $env:VCPKG_INSTALLATION_ROOT
-      - name: Classic vcpkg wxWidgets
+      - name: Classic vcpkg wxWidgets and oscpack
         shell: pwsh
         run: |
-          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install wxwidgets:x64-windows --classic
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install wxwidgets:x64-windows oscpack:x64-windows-static-md --classic
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Save verified wxWidgets dependencies
         if: steps.wx-cache.outputs.cache-hit != 'true'
@@ -57,7 +58,7 @@ jobs:
           path: |
             ${{ steps.vcpkg.outputs.root }}/installed
             ${{ steps.vcpkg.outputs.root }}/downloads
-          key: windows-wxwidgets-classic-${{ steps.vcpkg.outputs.revision }}-v1
+          key: windows-wxwidgets-classic-${{ steps.vcpkg.outputs.revision }}-v2
       - name: Configure GUI
         shell: pwsh
         run: cmake -S . -B out/gui -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_MANIFEST_MODE=OFF -DVCPKG_APPLOCAL_DEPS=ON -DVCPKG_TARGET_TRIPLET=x64-windows -DBRASSCUE_BUILD_GUI=ON -DBUILD_TESTING=ON
