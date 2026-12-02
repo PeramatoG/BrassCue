@@ -1,6 +1,10 @@
 // BrassCue - GPL-3.0. Transport only. The callback never touches OSC or widgets.
 #include "midi_device.hpp"
+#if __has_include(<rtmidi/RtMidi.h>)
+#include <rtmidi/RtMidi.h>
+#else
 #include <RtMidi.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <mutex>
