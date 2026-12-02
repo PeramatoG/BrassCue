@@ -2,4 +2,8 @@
 #pragma once
 class wxWindow;
 class wxConfigBase;
-void ShowOscDiagnostics(wxWindow *parent, wxConfigBase *preferences = nullptr);
+namespace brasscue {
+class Ma3Runtime;
+}
+void ShowOscDiagnostics(wxWindow *parent, brasscue::Ma3Runtime &runtime,
+                        wxConfigBase *preferences = nullptr);

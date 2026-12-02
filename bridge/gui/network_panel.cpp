@@ -111,7 +111,7 @@ void NetworkPanel::RefreshInterfaces(bool notify) {
 void NetworkPanel::UpdateDestination() {
     bool can_broadcast = false;
     for (const auto &n : adapters_)
-        if (n.id == SelectedId())
+        if (n.id == SelectedId() && brasscue::may_probe_broadcast(n))
             try {
                 (void)brasscue::resolve_network(ip_->GetValue().ToStdString(), true, n.id,
                                                 adapters_);

@@ -33,6 +33,7 @@ bridge/src/
   output_session.hpp       snapshot framing, periodic output and cleanup
   artnet_udp.hpp           RAII Art-Net UDP socket
   osc/*                    standalone OSC codec, UDP, MA3 adapter and diagnostic CLI
+  midi/*                   RtMidi handoff, executor routing and application runtime
   cli.cpp                  console grammar and Windows serial loop
   main.cpp                 console bootstrap
 bridge/gui/
@@ -44,7 +45,8 @@ bridge/gui/
   presentation/*           toolkit-free actions, view diffs, gestures/protocol
   web_assets/*             local HTML/CSS/JS presentation
   network_panel.*          explicit NIC/destination draft
-  osc_dialog.*             opt-in OSC diagnostics and application preferences
+  osc_dialog.*             observer of the application OSC session
+  midi_dialog.*            Platform input, executor assignments and MIDI Learn
   assignment_table.*       transactional DMX/internal target rows
   button_editor.*          explicit action/mode/Kill/fade editor
   dark_theme.*             documented DWM and wx appearance APIs
@@ -131,30 +133,46 @@ for the planned GUI connection lifecycle and wx event dispatch.
   update or device echo cannot reissue the outbound command. BC1 STATE and GUI
   snapshots already project state separately from manual input.
 
-Device discovery, configurable mapping, per-source holds, remote feedback and
-additional transports are deferred until an integration needs them. Commands
+General multi-surface discovery and mapping, remote feedback and additional
+transports are deferred. Commands
 and physical observations add no fields to portable profiles or recovery.
 
-## MA3 OSC diagnostics
+## MA3 OSC and Platform M+ executor control
 
-The headless `osc` module owns standalone OSC messages, nonblocking IPv4 UDP
-endpoints, and a thin MA3 adapter for commands at `/<prefix>/cmd`. The sender
-and listener have separate sockets. The diagnostics dialog owns its session and
-polls at most 32 datagrams per timer tick, including malformed packets. It
-batches updates to the bounded log. The separate diagnostic CLI uses the
-same adapter without wxWidgets.
+The headless `osc` module owns standalone OSC messages, UDP sockets and MA3
+command framing. The application-level `SurfaceRuntime` owns the MIDI input
+and the single `Ma3Runtime`. `Ma3Runtime` owns the OSC listener, transmitter,
+executor router and bounded diagnostics. MainFrame advances the runtime on its
+application timer. Both dialogs observe runtime state and issue explicit
+configuration or control requests. Closing a dialog leaves active sessions
+running. Application shutdown disarms executor routing before closing MIDI
+and OSC. Art-Net keeps its own lifecycle.
 
-Only explicit diagnostic actions send messages. Receive callbacks expose parsed
-messages and sender endpoints as observations. They neither apply
-`ControlInput` commands nor emit replies. OSC settings are application
-preferences, independent of portable profiles, recovery, and Art-Net.
-See [MA3 OSC diagnostics](MA3_OSC.md) for setup and test instructions.
+```text
+Platform M+ -> RtMidi callback -> bounded MIDI queue -> application timer
+  -> decoded channel / CC / note -> ExecutorRouter -> Ma3Runtime -> UDP -> MA3
+MA3 -> UDP listener -> diagnostic observations -> OSC dialog
+```
 
-A future Lua integration can define explicit OSC addresses and typed payloads
-for executor levels, playback states, the current page, encoder bank and
-attribute values. Native playback feedback depends on MA3's configured outputs.
-Any future authoritative feedback belongs to the integration's state path,
-with an origin tracked separately from local control commands.
+The callback decodes channel voice messages and publishes timestamped events
+under a short lock. The application drains bounded batches, learns or maps
+controls, coalesces absolute faders and preserves order for relative encoder
+steps. Press/release modes track held keys by explicit target. Disconnect,
+overrun, disarm and shutdown clear pending movement and attempt bounded key
+releases. The MIDI adapter never sends packets directly. Executor mappings and
+port preferences remain outside portable lighting profiles and recovery.
+
+MIDI Learn disarms routing and returns a physical control identity to the
+assignment editor. Incoming OSC is diagnostic data. Neither path invokes
+`ControllerSession::apply`, and the local RGBW and cue state remains under
+`ControllerSession`. The headless OSC diagnostic executable continues to use
+`Ma3OscSession` directly.
+
+Future feedback can define explicit addresses for executor levels, playback
+states, page and encoder attributes. Keep feedback ownership and origin
+separate from manual input so it can update displays or device outputs without
+echoing a command. See the [OSC setup](MA3_OSC.md) and
+[Platform M+ test procedure](PLATFORM_MPLUS.md).
 
 ## Patch and merge
 

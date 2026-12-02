@@ -59,7 +59,9 @@ Multi-universe profiles can be imported/exported without saving live output.
 GUI starts in simulation with Art-Net OFF.
 
 Use **Tools → OSC diagnostics** for opt-in grandMA3 communication, or the
-headless `brasscue-osc` executable. See the [OSC setup and loopback guide](docs/MA3_OSC.md).
+headless `brasscue-osc` executable. **Tools → MIDI executor control** adds
+explicit Platform M+ input and executor assignments. See the
+[OSC setup](docs/MA3_OSC.md) and [Platform M+ procedure](docs/PLATFORM_MPLUS.md).
 
 See [GUI builds and manual checks](docs/GUI.md),
 [architecture and output contracts](docs/ARCHITECTURE.md),

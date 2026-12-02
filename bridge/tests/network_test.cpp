@@ -22,6 +22,8 @@ int main() {
         {"A", "Ethernet A", "10.0.0.9", "255.255.255.128", 7, true, false, true},
         {"B", "Ethernet B", "10.1.0.9", "255.255.0.0", 8, true, false, true},
         {"LO", "Loopback", "127.0.0.1", "255.0.0.0", 1, true, true, false}};
+    CHECK(may_probe_broadcast(interfaces[0]));
+    CHECK(!may_probe_broadcast(interfaces[2]));
     auto a = resolve_network("127.0.0.1", true, "A", interfaces);
     CHECK(a.target == "10.0.0.127" && a.source == "10.0.0.9" && a.interface_index == 7 &&
           a.broadcast);
