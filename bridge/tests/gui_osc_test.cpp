@@ -1,16 +1,18 @@
 // BrassCue - GPL-3.0. Exercise explicit OSC activation and preferences through the dialog.
+#include "../gui/midi_dialog.hpp"
 #include "../gui/osc_dialog.hpp"
-#include "../src/osc/osc_transport.hpp"
+#include "../src/midi/surface_runtime.hpp"
 #include "check.hpp"
+#include <stdexcept>
 #include <wx/fileconf.h>
 #include <wx/filename.h>
 #include <wx/wx.h>
 
 namespace {
-wxDialog *dialog() {
+wxDialog *dialog(const wxString &title = "OSC diagnostics") {
     for (auto *window : wxTopLevelWindows)
         if (auto *candidate = wxDynamicCast(window, wxDialog))
-            if (candidate->IsModal() && candidate->GetTitle() == "OSC diagnostics")
+            if (candidate->IsModal() && candidate->GetTitle() == title)
                 return candidate;
     CHECK(false);
     return nullptr;
@@ -48,6 +50,16 @@ class OscTestApp final : public wxApp {
         port_reservation.start(std::nullopt, OscEndpoint{"127.0.0.1", 0});
         const auto listen_address = *port_reservation.local_endpoint();
         port_reservation.stop();
+        SurfaceRuntime surface;
+        auto &runtime = surface.ma3();
+        CHECK(!surface.connected() && !runtime.osc().listening());
+        bool device_required = false;
+        try {
+            surface.arm();
+        } catch (const std::logic_error &) {
+            device_required = true;
+        }
+        CHECK(device_required);
         {
             wxFileConfig preferences("BrassCue OSC test", "", file, "", scope);
             const auto draft = wxString::Format("127.0.0.1 %u 127.0.0.1 %u \"stage\"",
@@ -73,23 +85,43 @@ class OscTestApp final : public wxApp {
                       std::vector<OscArgument>{std::string("BrassCue test")});
                 click(button(window, "Close"));
             });
-            ShowOscDiagnostics(frame, &preferences);
+            ShowOscDiagnostics(frame, runtime, &preferences);
             CHECK(preferences.Read("/Osc/Settings", "") == draft);
         }
-        // The modal close releases the listener, and persisted settings do not enable it.
-        port_reservation.start(std::nullopt, listen_address);
+        // The same app retains its listener when the diagnostic observer closes.
+        CHECK(runtime.osc().listening());
+        OscTransport feedback;
+        feedback.start(listen_address, std::nullopt);
+        feedback.send({"/feedback", {true}});
+        for (int attempt = 0; !runtime.osc().last_received() && attempt < 100; ++attempt) {
+            runtime.tick();
+            wxMilliSleep(2);
+        }
+        CHECK(runtime.log().find("/feedback") != std::string::npos);
         {
             wxFileConfig reopened("BrassCue OSC test", "", file, "", scope);
             CHECK(reopened.Read("/Osc/Settings", "").Contains("\"stage\""));
             CallAfter([] {
                 auto *window = dialog();
-                CHECK(button(window, "Enable OSC")->IsEnabled());
+                CHECK(button(window, "Send MA3 command")->IsEnabled());
+                click(button(window, "Disable OSC"));
                 CHECK(!button(window, "Send MA3 command")->IsEnabled());
                 click(button(window, "Close"));
             });
-            ShowOscDiagnostics(frame, &reopened);
+            ShowOscDiagnostics(frame, runtime, &reopened);
         }
+        CHECK(!runtime.osc().listening());
+        port_reservation.start(std::nullopt, listen_address);
         CHECK(wxRemoveFile(file));
+        CallAfter([&] {
+            auto *window = dialog("MIDI executor control");
+            CHECK(!button(window, "Arm executor control")->IsEnabled());
+            CHECK(!button(window, "MIDI Learn")->IsEnabled());
+            CHECK(!surface.connected() && !runtime.osc().listening());
+            click(button(window, "Close"));
+        });
+        ShowMidiExecutorControl(frame, surface);
+        CHECK(!surface.connected() && !runtime.osc().listening());
         frame->Destroy();
     }
 };

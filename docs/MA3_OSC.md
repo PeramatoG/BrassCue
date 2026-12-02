@@ -1,11 +1,11 @@
 # grandMA3 OSC diagnostics
 
-Open **Tools → OSC diagnostics** in BrassCue. The dialog owns the OSC session.
-Click **Save settings** to retain the destination IPv4/port, listening IPv4/port
-and prefix in BrassCue's application preferences. Opening or reopening the
-dialog starts with OSC disabled. **Enable OSC** opens the UDP endpoints and
-**Disable OSC** releases them so settings can be edited. Closing the dialog
-also releases both sockets. Art-Net has its own controls and lifetime.
+Open **Tools → OSC diagnostics** in BrassCue. The dialog observes the
+application's OSC session. Click **Save settings** to retain the endpoints and
+prefix in BrassCue's application preferences. OSC starts disabled when BrassCue
+launches. **Enable OSC** opens the UDP endpoints and **Disable OSC** releases
+them so settings can be edited. Closing and reopening diagnostics preserves
+the running session. Art-Net has its own controls and lifetime.
 
 The display reports listening and sending availability, the last local send and
 last valid receive, and the number of rejected datagrams. The log shows UTC time,
@@ -40,9 +40,9 @@ rows below are 1 and 2. Use the actual outgoing row number when invoking
 | Send | No | Yes |
 | Send Command | No | No |
 
-Enable global **Enable Input** and **Enable Output**. Set **Interface** and
-**Preferred IP** to the options appropriate for localhost in the installed
-version. Use **EchoInput** and **EchoOutput** for System Monitor visibility.
+Enable global **Enable Input** and **Enable Output**. Select the Windows
+loopback interface and set **Preferred IP** to `127.0.0.0/24`. This arrangement
+was verified bidirectionally with grandMA3 onPC 2.4.2.2. Use **EchoInput** and **EchoOutput** for System Monitor visibility.
 **Send Command** forwards ordinary command-line activity independently of
 manual `SendOSC`. Leave it off for this diagnostic to avoid extra traffic.
 
@@ -52,9 +52,8 @@ BrassCue binds its listener exclusively and lets the OS assign a separate
 source port to the sending socket. If Windows reports a port conflict, check
 which process owns each port, including MA3. Keep MA3's receive and send rows
 separate. If the interface change appears unapplied, try reactivating global
-OSC Input and Output or restarting onPC, then recheck the port owners. MA
-Lighting documents the interface and row settings. The exact Windows loopback
-binding behavior of onPC 2.4.2.2 remains to be verified on an installation.
+OSC Input and Output or restarting onPC, then recheck the port owners. See [Platform M+ executor control](PLATFORM_MPLUS.md)
+for physical control testing.
 
 1. **BrassCue to MA3.** Enter `Echo "BrassCue OSC test"` in **MA3 command**
    and click **Send MA3 command**. Check Command Line History or System
@@ -101,7 +100,6 @@ with `FETCHCONTENT_SOURCE_DIR_OSCPACK`.
 Automated tests exercise byte layout, malformed and oversized packets, both
 loopback directions, source and destination ports, port conflicts, lifecycle,
 MA3 command addressing and receive filtering. They use independent datagram
-fixtures and require no MA3 installation. The manual onPC procedure above is
-pending.
+fixtures and require no MA3 installation. The user verified the manual onPC round trip above.
 
 [oscpack vcpkg package](https://vcpkg.io/en/package/oscpack.html)

@@ -3,9 +3,11 @@
 #include "../src/controller_session.hpp"
 #include "../src/four_digit_display.hpp"
 #include "../src/output_session.hpp"
+#include "../src/midi/surface_runtime.hpp"
 #include "../src/session_autosave.hpp"
 #include "dark_theme.hpp"
 #include "network_panel.hpp"
+#include "midi_dialog.hpp"
 #include "osc_dialog.hpp"
 #include "panel_host.hpp"
 #include "profile_commit.hpp"
@@ -72,7 +74,9 @@ class MainFrame final : public wxFrame {
             if (closing_)
                 return;
             panel_->CheckPointer();
-            session_.advance(Now());
+            const auto now = Now();
+            session_.advance(now);
+            surface_.tick(now);
             Send();
             RefreshView();
             RecoveryTick();
@@ -96,6 +100,7 @@ class MainFrame final : public wxFrame {
             closing_ = true;
             timer_.Stop();
             panel_->ReleaseInputs();
+            surface_.stop();
             Stop();
             e.Skip();
         });
@@ -155,8 +160,12 @@ class MainFrame final : public wxFrame {
 #endif
         auto *tools = new wxMenu;
         const auto osc = tools->Append(wxID_ANY, "OSC diagnostics...");
+        const auto midi = tools->Append(wxID_ANY, "MIDI executor control...");
         bar->Append(tools, "&Tools");
-        Bind(wxEVT_MENU, [this](wxCommandEvent &) { ShowOscDiagnostics(this); }, osc->GetId());
+        Bind(wxEVT_MENU, [this](wxCommandEvent &) { ShowOscDiagnostics(this, surface_.ma3()); },
+             osc->GetId());
+        Bind(wxEVT_MENU, [this](wxCommandEvent &) { ShowMidiExecutorControl(this, surface_); },
+             midi->GetId());
         SetMenuBar(bar);
         Bind(
             wxEVT_MENU,
@@ -309,6 +318,7 @@ class MainFrame final : public wxFrame {
     brasscue::ControllerSession session_;
     brasscue::FourDigitDisplay display_;
     brasscue::OutputSession output_;
+    brasscue::SurfaceRuntime surface_;
     ProfileFiles files_;
     brasscue::SessionAutosave recovery_;
     std::string recovery_label_, recovery_note_;

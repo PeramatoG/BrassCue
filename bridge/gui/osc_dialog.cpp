@@ -1,8 +1,7 @@
 // BrassCue - GPL-3.0.
 #include "osc_dialog.hpp"
-#include "../src/osc/ma3_osc.hpp"
+#include "../src/midi/ma3_runtime.hpp"
 #include "dark_theme.hpp"
-#include <deque>
 #include <iomanip>
 #include <sstream>
 #include <wx/config.h>
@@ -12,14 +11,14 @@ using namespace brasscue;
 
 class OscDialog final : public wxDialog {
   public:
-    OscDialog(wxWindow *parent, wxConfigBase &preferences)
+    OscDialog(wxWindow *parent, Ma3Runtime &runtime, wxConfigBase &preferences)
         : wxDialog(parent, wxID_ANY, "OSC diagnostics", wxDefaultPosition, wxDefaultSize,
                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
-          timer_(this), preferences_(preferences) {
+          runtime_(runtime), timer_(this), preferences_(preferences) {
         auto *root = new wxBoxSizer(wxVERTICAL);
         auto *fields = new wxFlexGridSizer(2, FromDIP(6), FromDIP(10));
         fields->AddGrowableCol(1);
-        const auto saved = ReadSettings();
+        const auto saved = runtime_.osc().listening() ? runtime_.settings() : ReadSettings();
         destination_ = Field(fields, "Destination IPv4", wxString::FromUTF8(saved.destination.ip));
         destination_port_ = Field(fields, "Destination UDP port",
                                   wxString::Format("%u", unsigned(saved.destination.port)));
@@ -58,8 +57,16 @@ class OscDialog final : public wxDialog {
         root->Add(close, 0, wxALIGN_RIGHT | wxBOTTOM | wxRIGHT, FromDIP(12));
         SetSizer(root);
         ApplyDarkTheme(*this);
-        Bind(wxEVT_TIMER, [this](wxTimerEvent &) { Poll(); }, timer_.GetId());
+        Bind(
+            wxEVT_TIMER,
+            [this](wxTimerEvent &) {
+                UpdateControls();
+                RefreshLog();
+            },
+            timer_.GetId());
         UpdateControls();
+        RefreshLog();
+        timer_.Start(100);
         Fit();
         SetMinSize(GetSize());
     }
@@ -126,17 +133,11 @@ class OscDialog final : public wxDialog {
     }
     void Toggle() {
         notice_.clear();
-        if (session_.listening()) {
-            timer_.Stop();
-            session_.stop();
+        if (runtime_.osc().listening()) {
+            runtime_.stop();
         } else {
             try {
-                settings_ = Settings();
-                session_.start(settings_);
-                if (!timer_.Start(100)) {
-                    session_.stop();
-                    throw std::runtime_error("Unable to start OSC receive timer");
-                }
+                runtime_.start(Settings());
             } catch (const std::exception &error) {
                 notice_ = error.what();
             }
@@ -146,10 +147,10 @@ class OscDialog final : public wxDialog {
     void Send(bool command) {
         notice_.clear();
         try {
-            OscMessage message;
             if (command) {
-                message = session_.send_command(command_->GetValue().utf8_string());
+                runtime_.command(command_->GetValue().utf8_string());
             } else {
+                OscMessage message;
                 message.address = address_->GetValue().utf8_string();
                 std::istringstream lines(arguments_->GetValue().utf8_string());
                 std::string line;
@@ -158,50 +159,23 @@ class OscDialog final : public wxDialog {
                         throw std::invalid_argument("Too many OSC arguments");
                     message.arguments.push_back(parse_osc_argument(line));
                 }
-                session_.send(message);
+                runtime_.send(message);
             }
-            Append("TX", settings_.destination, *session_.last_sent(), message);
             RefreshLog();
         } catch (const std::exception &error) {
             notice_ = error.what();
         }
         RefreshStatus();
     }
-    void Poll() {
-        try {
-            bool changed = false;
-            session_.poll([&](const OscMessage &message, const OscEndpoint &peer, OscTime time) {
-                Append("RX", peer, time, message);
-                changed = true;
-            });
-            if (changed)
-                RefreshLog();
-            RefreshStatus();
-        } catch (const std::exception &error) {
-            timer_.Stop();
-            session_.stop();
-            notice_ = error.what();
-            UpdateControls();
-        }
-    }
-    void Append(const char *direction, const OscEndpoint &peer, OscTime time,
-                const OscMessage &message) {
-        auto body = describe_osc(message);
-        if (body.size() > 900)
-            body = body.substr(0, 900) + " ...";
-        lines_.push_back(describe_osc_time(time) + " " + direction + " " + describe_endpoint(peer) +
-                         "  " + body + "\n");
-        if (lines_.size() > 100)
-            lines_.pop_front();
-    }
     void RefreshLog() {
-        std::string text;
-        for (const auto &line : lines_)
-            text += line;
-        log_->ChangeValue(wxString::FromUTF8(text));
+        if (revision_ == runtime_.log_revision())
+            return;
+        revision_ = runtime_.log_revision();
+        log_->ChangeValue(wxString::FromUTF8(runtime_.log()));
         log_->ShowPosition(log_->GetLastPosition());
     }
     void RefreshStatus() {
+        const auto &session_ = runtime_.osc();
         std::string text = session_.listening() ? "Listening | Sending enabled" : "OSC disabled";
         text += session_.last_sent() ? "\nLast local TX " + describe_osc_time(*session_.last_sent())
                                      : "\nLast local TX —";
@@ -210,8 +184,9 @@ class OscDialog final : public wxDialog {
                     : " | Last valid RX —";
         if (session_.invalid_received())
             text += " | Invalid RX " + std::to_string(session_.invalid_received());
-        if (!notice_.empty())
-            text = notice_ + "\n" + text;
+        const auto &notice = notice_.empty() ? runtime_.error() : notice_;
+        if (!notice.empty())
+            text = notice + "\n" + text;
         else
             text = "\n" + text;
         const auto label = wxString::FromUTF8(text);
@@ -222,21 +197,22 @@ class OscDialog final : public wxDialog {
         }
     }
     void UpdateControls() {
-        const bool active = session_.listening();
-        enable_->SetLabel(active ? "Disable OSC" : "Enable OSC");
+        const bool active = runtime_.osc().listening();
+        const wxString label = active ? "Disable OSC" : "Enable OSC";
+        if (enable_->GetLabel() != label)
+            enable_->SetLabel(label);
         for (auto *field : {destination_, destination_port_, local_, local_port_, prefix_})
             field->Enable(!active);
         save_->Enable(!active);
-        send_->Enable(session_.sending());
-        send_cmd_->Enable(session_.sending());
+        send_->Enable(runtime_.osc().sending());
+        send_cmd_->Enable(runtime_.osc().sending());
         RefreshStatus();
     }
 
-    Ma3OscSession session_;
-    Ma3OscSettings settings_;
+    Ma3Runtime &runtime_;
     wxTimer timer_;
     wxConfigBase &preferences_;
-    std::deque<std::string> lines_;
+    std::uint64_t revision_ = 0;
     std::string notice_;
     wxTextCtrl *destination_, *destination_port_, *local_, *local_port_, *prefix_;
     wxTextCtrl *address_, *arguments_, *command_, *log_;
@@ -245,8 +221,9 @@ class OscDialog final : public wxDialog {
 };
 } // namespace
 
-void ShowOscDiagnostics(wxWindow *parent, wxConfigBase *preferences) {
+void ShowOscDiagnostics(wxWindow *parent, brasscue::Ma3Runtime &runtime,
+                        wxConfigBase *preferences) {
     wxConfig app_preferences("BrassCue");
-    OscDialog dialog(parent, preferences ? *preferences : app_preferences);
+    OscDialog dialog(parent, runtime, preferences ? *preferences : app_preferences);
     dialog.ShowModal();
 }

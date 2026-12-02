@@ -59,6 +59,9 @@ struct NetworkInterface {
     unsigned index = 0;
     bool active = true, loopback = false, broadcast_capable = true;
 };
+inline bool may_probe_broadcast(const NetworkInterface &nic) {
+    return nic.active && nic.index && nic.broadcast_capable && !nic.loopback && !nic.netmask.empty();
+}
 struct ResolvedNetwork {
     std::string target, source;
     unsigned interface_index = 0;
