@@ -66,7 +66,7 @@ void mapping() {
     rejects([] { parse_executor_preferences("1 \"\" 0 1 32"); });
     rejects([] { parse_executor_preferences("0 \"Platform\""); });
     auto invalid = mappings;
-    invalid[1].target.page = 0;
+    invalid[1].target.page = 10000;
     rejects([&] { validate_mappings(invalid); });
     invalid = mappings;
     invalid[1].target.executor = 10000;

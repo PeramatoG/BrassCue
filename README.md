@@ -61,7 +61,8 @@ GUI starts in simulation with Art-Net OFF.
 Use **Tools → OSC diagnostics** for opt-in grandMA3 communication, or the
 headless `brasscue-osc` executable. **Tools → MIDI executor control** adds
 explicit Platform M+ input and executor assignments. See the
-[OSC setup](docs/MA3_OSC.md) and [Platform M+ procedure](docs/PLATFORM_MPLUS.md).
+[OSC setup](docs/MA3_OSC.md) and [Platform M+ procedure](docs/PLATFORM_MPLUS.md). Optional motor and LED setup
+is covered in the [MA3 feedback guide](docs/MA3_FEEDBACK.md).
 
 See [GUI builds and manual checks](docs/GUI.md),
 [architecture and output contracts](docs/ARCHITECTURE.md),

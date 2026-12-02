@@ -16,7 +16,7 @@ faders and buttons for your iMap configuration.
 2. Open **Tools → MIDI executor control**, refresh ports if needed, select
    the Platform M+ input, and click **Connect MIDI**. Move a fader or turn an
    encoder to verify the channel, message type, number and value in the MIDI
-   log. The output list is for inspection.
+   log. Keep the output disconnected for input-only operation. See the [feedback setup](MA3_FEEDBACK.md) to enable and test MIDI output.
 3. For each assignment click **New**, then enter its channel/type/number or
    click **MIDI Learn** and move or press the control. Set the action, page
    and executor, then click **Apply assignment**. **Save preferences** retains

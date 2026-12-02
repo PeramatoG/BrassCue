@@ -168,11 +168,23 @@ assignment editor. Incoming OSC is diagnostic data. Neither path invokes
 `ControllerSession`. The headless OSC diagnostic executable continues to use
 `Ma3OscSession` directly.
 
-Future feedback can define explicit addresses for executor levels, playback
-states, page and encoder attributes. Keep feedback ownership and origin
-separate from manual input so it can update displays or device outputs without
-echoing a command. See the [OSC setup](MA3_OSC.md) and
-[Platform M+ test procedure](PLATFORM_MPLUS.md).
+The optional MA3 Lua publisher sends versioned executor observations to that
+same OSC listener. `Ma3Feedback` assembles an ordered snapshot, applies
+deltas and invalidates stale page state. Follow-page routing uses the confirmed
+page. Page invalidation can release previously held keys on their original
+targets as lifecycle cleanup.
+
+`MotorFeedback` owns output arming, position conversion, duplicate detection,
+the motor echo window and the operator hold timer. The application opens one
+explicit RtMidi output alongside its input. Device loss and shutdown disarm
+feedback. WinMM uses a channel-only input with zero SysEx buffers, avoiding
+RtMidi 6's throwing MIDIHDR unprepare path during teardown. The RtMidi
+input object still outlives its callback and is destroyed before its context.
+
+Incoming levels and playback observations can drive only opted-in MIDI
+feedback. They never become local RGBW commands. See the
+[OSC setup](MA3_OSC.md), [Platform M+ procedure](PLATFORM_MPLUS.md) and
+[feedback protocol and hardware procedure](MA3_FEEDBACK.md).
 
 ## Patch and merge
 

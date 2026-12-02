@@ -6,11 +6,15 @@
 #include <functional>
 
 namespace brasscue {
-enum class ExecutorMode { Disabled, Fader, FaderCommand, Go, Key, Directional, Percent };
+enum class ExecutorMode { Disabled, Fader, FaderCommand, Go, Key, Directional, Percent, Page };
 struct ExecutorTarget {
     unsigned pool = 0; // 0 selects MA3's active data pool.
-    unsigned page = 1;
+    unsigned page = 1; // 0 follows a fresh MA3 page observation.
     unsigned executor = 201;
+};
+struct FeedbackOutput {
+    unsigned channel = 1, number = 0;
+    unsigned off = 0, on = 127; // Explicit device values for a configured Note LED.
 };
 struct ExecutorMapping {
     MidiControl control;
@@ -19,6 +23,7 @@ struct ExecutorMapping {
     bool invert = false;
     unsigned minimum = 0, maximum = 100;
     unsigned sensitivity = 2; // Percent per detent in Percent mode.
+    std::optional<FeedbackOutput> feedback;
 };
 inline constexpr std::size_t kMaxExecutorMappings = 64;
 void validate_mappings(const std::vector<ExecutorMapping> &mappings);
@@ -26,6 +31,7 @@ const char *executor_mode_name(ExecutorMode mode);
 struct ExecutorPreferences {
     std::string input;
     std::vector<ExecutorMapping> mappings;
+    std::string output;
 };
 std::string serialize_executor_preferences(const ExecutorPreferences &preferences);
 ExecutorPreferences parse_executor_preferences(std::string_view text);
@@ -42,6 +48,9 @@ class ExecutorRouter {
     }
     void input(const MidiEvent &event, const Send &send);
     void flush(const Send &send);
+    bool set_page(unsigned page, std::string_view prefix, const Send &send, unsigned pool = 0);
+    std::optional<unsigned> take_page_request();
+    unsigned effective_page(const ExecutorMapping &map) const;
     const std::vector<ExecutorMapping> &mappings() const {
         return mappings_;
     }
@@ -62,6 +71,8 @@ class ExecutorRouter {
     std::vector<ControlState> states_;
     std::deque<Turn> turns_;
     std::size_t next_fader_ = 0;
+    unsigned page_ = 0, pool_ = 0;
+    std::optional<unsigned> page_request_;
     bool active_ = false;
 };
 } // namespace brasscue

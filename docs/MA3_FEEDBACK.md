@@ -1,0 +1,134 @@
+# MA3 executor feedback and Platform M+ motors
+
+BrassCue continues to use one OSC session and one explicitly opened MIDI input
+and output. The Lua publisher provides executor coordinates and state on
+grandMA3 onPC 2.4.2.2. Native MA3 playback OSC identifies playback objects, which
+may be assigned to different executor positions across pages. Keep the Lua
+stream as the authority for BrassCue motor/LED feedback.
+
+## Install and configure
+
+1. Use a disposable MA3 show with the [existing loopback setup](MA3_OSC.md).
+   Retain separate IN/OUT rows, Preferred IP `127.0.0.0/24`, ports 8000/8001
+   and prefix `gma3`. Enable ordinary OSC output for the OUT row.
+2. Add a Lua component to a plugin in the MA3 plugin pool and import
+   [BrassCueFeedback.lua](../plugins/grandma3/BrassCueFeedback.lua). Set
+   `OSC_ROW` to the number of the OUT row. The plugin sends the bare address
+   and MA3 adds the configured prefix. Keep the same prefix in BrassCue.
+3. Set `WATCH` to the assignments you want to monitor. The starter watches
+   executor 201 on the selected pool/current executor page. Set an explicit
+   pool/page for fixed routes. For motor rows, set `master = true` and assign
+   the executor's MA3 fader function to **Master**. The plugin publishes a
+   fader level only when it can identify that function and read the value.
+   Test one motor before adding watch entries. The publisher supports up to 32
+   distinct watched coordinates.
+4. Run the plugin. Invoke it again to stop the existing loop or use MA3's
+   plugin stop control. A forced stop is detected by the receiver timeout.
+   The plugin uses one in-memory run guard and leaves show objects untouched.
+5. In BrassCue, enable OSC and open **Tools → MIDI executor control**. Connect
+   the Platform M+ input and output explicitly. Apply a **Fader OSC** or
+   **Fader command** assignment. In **Feedback binding…**, check **Enable this
+   verified MIDI output** and enter its output channel and CC. Start with
+   fader 1 (channel 1, CC40) from the previously observed iMap configuration.
+   Other motor CCs, including fader 9, require explicit verified assignments.
+6. Set page 0 on an assignment to follow MA3's reported page. A mapped
+   **Select MA3 page** note sends `Page N` with `N` above zero. The bridge
+   waits for a new snapshot of that page before using follow routes or moving
+   motors. For fixed routes, use the matching `WATCH` entry. **Save
+   preferences** retains the ports and bindings. Activation is always explicit.
+7. Open **Feedback monitor…** and wait for a fresh MA3 page and the mapped
+   level. **Arm motors** and **Arm LEDs** are independent opt-ins. **Disarm
+   outputs** stops new output immediately. The main **Tools → Disarm MIDI
+   feedback** action also works with the diagnostics closed. **Resync** invalidates the current
+   state and waits for the next scheduled snapshot. Arm executor control in
+   the parent dialog too for physical controls to change MA3.
+
+A fader output spans the input assignment's minimum and maximum, applies its
+inversion flag and rounds to MIDI 0–127. Duplicate positions are suppressed.
+The motor echo filter tracks the latest target with a two-byte tolerance and
+a 350 ms window. Opposing movement clears the echo window and inhibits output
+for at least 550 ms, until a fresh report confirms the current MA3 state.
+Same-direction movement near a motor command can be indistinguishable from
+echo. No touch MIDI message is verified for the current User Define mapping,
+so this build uses movement suppression. Disarming stops future sends; any
+movement already accepted by the hardware is controlled by the device.
+
+LED bindings use explicitly supplied note, channel and velocity values.
+Verify them with the hardware before arming. Known active/off playback drives
+the chosen velocities. A confirmed empty executor uses the off velocity.
+Unavailable playback leaves the LED untouched and the monitor reports unknown. There is no default LED mapping.
+
+On timeout, plugin restart, output failure or port loss, feedback disarms.
+A page or mapping change discards stale state before a fresh snapshot can
+drive output. Editing bindings disarms both executor and feedback routing.
+Art-Net and local RGBW remain independent.
+
+## OSC contract
+
+With row prefix `gma3`, addresses start with
+`/gma3/brasscue/ma3/feedback/v1/`. The base plugin path omits `gma3`. The bridge
+accepts feedback from the configured MA3 destination IPv4, regardless of
+the source UDP port. Source matching relies on the configured peer IP. Use
+loopback or a trusted network.
+
+Each datagram is an individual OSC message. The common header is
+`siii`: generation, positive sequence, current pool, current page.
+Generation uses ten epoch-second digits, a hyphen and six counter digits.
+Pool, page and executor IDs are integers from 1 through 9999.
+
+| Suffix | Body after common header | Meaning |
+| --- | --- | --- |
+| `snapshot` | `ii` count/index, then one row | Atomic full state, 1-based row index. An empty snapshot uses count and index zero with no row. |
+| `delta` | one row | Updates an existing row at the next sequence. |
+| `alive` | empty | Confirms latest sequence and page if unchanged. |
+| `stop` | empty | Ends the generation at a new sequence. |
+
+A row is `iiiisfis`: target pool, page, executor, assignment, fader token,
+float level, playback, object identity. Assignment is 0 unavailable, 1 empty
+or 2 assigned. Token is `FaderMaster` with level 0–100, or `-` with level
+−1 when unavailable. Playback is −1 unknown, 0 off, 1 active. Object identity
+is an opaque string up to 96 bytes, or `-` when unassigned/unavailable.
+An assigned executor may have unknown fader or playback state.
+
+Rows for one snapshot share a sequence and may arrive out of order. The
+bridge publishes them together when all arrive. Old sequences and inactive
+generations cannot restore earlier state. A detected gap pauses output until
+the next full snapshot. The publisher samples at approximately 13 Hz, sends
+only changed rows between full snapshots, confirms unchanged state about
+every 450 ms, and takes a full snapshot about every 3 seconds. Snapshots and
+deltas have per-tick send limits. The receiver considers a 1.5-second
+feedback gap stale. Absolute levels are never synthesized from a missing row.
+
+## Controlled hardware acceptance
+
+Start from one binding for fader 1 and keep the physical travel clear. Open
+both MIDI ports, establish OSC, run the plugin and check that the monitor
+shows a valid MA3 level before arming.
+
+1. In MA3, set the mapped executor to 0%, 50%, and 100%. Check the monitor
+   and physical motion against MIDI 0, 64, and 127.
+2. Move the physical fader slowly and then rapidly. Verify MA3 responds and
+   the motor echo does not generate another executor movement. Check the
+   behaviour when the operator reverses during motor travel.
+3. Change the MA3 page with the console, then with a mapped page note.
+   Check the output waits for the correct page and compare fixed with
+   follow-page bindings. Test an empty executor and a reassigned executor.
+4. Stop the plugin, remove MIDI output, then separately unplug MIDI input.
+   Check that outputs disarm, the app remains operational, and reconnecting
+   requires deliberate selection and arming. Restart the plugin, use
+   **Resync**, and check the new level before arming again.
+5. Verify the setup restarts with all outputs inactive. Test any verified LED
+   mapping separately. Expand to additional motors only after fader 1 passes.
+
+Automated tests use fake MIDI output, loopback OSC and Lua test doubles.
+The MA3 Lua API, playback semantics, onPC packet generation and motor behavior
+on physical hardware remain to be verified with this PR.
+
+Technical references were reviewed for executor handles, playback calls,
+page resolution and delta publishing. The implementation uses original code.
+[MA3 OSC guide](https://help.malighting.com/grandMA3/2.4/HTML/remote_inputs_osc.html) ·
+[SendOSC](https://help.malighting.com/grandMA3/2.4/HTML/keyword_sendosc.html) ·
+[MA3_osc_full_feedback](https://github.com/LuigiPaolo/MA3_osc_full_feedback) ·
+[EvoFaderWing](https://github.com/stagehandshawn/EvoFaderWing) ·
+[open-gma3-deck](https://github.com/Hano009/open-gma3-deck) ·
+[pam-osc](https://github.com/xxpasixx/pam-osc)

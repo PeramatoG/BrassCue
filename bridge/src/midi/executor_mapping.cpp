@@ -7,17 +7,19 @@
 #include <locale>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace brasscue {
 namespace {
-constexpr std::array names{"Disabled",       "Fader OSC",         "Fader command",
-                           "Go+ on press",   "Key press/release", "Encoder directional",
-                           "Encoder percent"};
+constexpr std::array names{"Disabled",        "Fader OSC",         "Fader command",
+                           "Go+ on press",    "Key press/release", "Encoder directional",
+                           "Encoder percent", "Select MA3 page"};
 bool note_mode(ExecutorMode mode) {
-    return mode == ExecutorMode::Go || mode == ExecutorMode::Key;
+    return mode == ExecutorMode::Go || mode == ExecutorMode::Key || mode == ExecutorMode::Page;
 }
 bool command_mode(ExecutorMode mode) {
-    return mode == ExecutorMode::Go || mode == ExecutorMode::FaderCommand;
+    return mode == ExecutorMode::Go || mode == ExecutorMode::FaderCommand ||
+           mode == ExecutorMode::Page;
 }
 std::string target_number(const ExecutorTarget &target) {
     return std::to_string(target.page) + "." + std::to_string(target.executor);
@@ -43,13 +45,15 @@ const char *executor_mode_name(ExecutorMode mode) {
 void validate_mappings(const std::vector<ExecutorMapping> &mappings) {
     if (mappings.size() > kMaxExecutorMappings)
         throw std::invalid_argument("At most 64 executor assignments are supported");
+    unsigned motors = 0;
     for (std::size_t i = 0; i < mappings.size(); ++i) {
         const auto &m = mappings[i];
         if (!valid_midi_control(m.control) || static_cast<unsigned>(m.mode) >= names.size())
             throw std::invalid_argument("Invalid MIDI control or executor mode");
-        if (m.target.pool > 9999 || !m.target.page || m.target.page > 9999 || !m.target.executor ||
+        if (m.target.pool > 9999 || m.target.page > 9999 ||
+            (m.mode == ExecutorMode::Page && !m.target.page) || !m.target.executor ||
             m.target.executor > 9999)
-            throw std::invalid_argument("Page and executor must be 1–9999, pool 0–9999");
+            throw std::invalid_argument("Invalid page, data pool or executor number");
         if (m.minimum > m.maximum || m.maximum > 100 || !m.sensitivity || m.sensitivity > 100)
             throw std::invalid_argument("Invalid fader range or encoder sensitivity");
         if (m.mode != ExecutorMode::Disabled &&
@@ -60,12 +64,36 @@ void validate_mappings(const std::vector<ExecutorMapping> &mappings) {
             throw std::invalid_argument("Held MA3 keys require an explicit data pool");
         if (command_mode(m.mode) && m.target.pool)
             throw std::invalid_argument("Command modes use the selected MA3 data pool");
+        if (m.feedback) {
+            const bool motor =
+                m.mode == ExecutorMode::Fader || m.mode == ExecutorMode::FaderCommand;
+            const auto &out = *m.feedback;
+            if ((!motor && m.mode != ExecutorMode::Key && m.mode != ExecutorMode::Go) ||
+                !valid_midi_control(
+                    {motor ? MidiKind::Cc : MidiKind::Note, out.channel, out.number}) ||
+                out.off > 127 || out.on > 127 || (!motor && (!out.on || out.off == out.on)) ||
+                (motor && (m.minimum == m.maximum || ++motors > 9)))
+                throw std::invalid_argument("Invalid feedback assignment or more than nine motors");
+        }
         for (std::size_t j = 0; j < i; ++j) {
             const auto &other = mappings[j];
+            if (m.feedback && other.feedback && m.control.kind == other.control.kind &&
+                m.feedback->channel == other.feedback->channel &&
+                m.feedback->number == other.feedback->number)
+                throw std::invalid_argument("Each MIDI feedback output may be assigned only once");
+            const auto overlaps = [](const ExecutorMapping &binding, const ExecutorMapping &input) {
+                return binding.feedback && input.mode != ExecutorMode::Disabled &&
+                       binding.control.kind == input.control.kind &&
+                       binding.feedback->channel == input.control.channel &&
+                       binding.feedback->number == input.control.number;
+            };
+            if (overlaps(m, other) || overlaps(other, m))
+                throw std::invalid_argument("Feedback output overlaps another routed MIDI input");
             if (other.control == m.control)
                 throw std::invalid_argument("Each MIDI control may be assigned only once");
             if (m.mode == ExecutorMode::Key && other.mode == ExecutorMode::Key &&
-                address_for(m, {}) == address_for(other, {}))
+                m.target.pool == other.target.pool && m.target.executor == other.target.executor &&
+                (!m.target.page || !other.target.page || m.target.page == other.target.page))
                 throw std::invalid_argument("Each MA3 key may be held by only one MIDI control");
         }
     }
@@ -73,17 +101,21 @@ void validate_mappings(const std::vector<ExecutorMapping> &mappings) {
 
 std::string serialize_executor_preferences(const ExecutorPreferences &preferences) {
     validate_mappings(preferences.mappings);
-    if (preferences.input.size() > 256 ||
-        preferences.input.find_first_of("\r\n\0", 0, 3) != std::string::npos)
-        throw std::invalid_argument("Invalid MIDI input name");
+    for (const auto *name : {&preferences.input, &preferences.output})
+        if (name->size() > 256 || name->find_first_of("\r\n\0", 0, 3) != std::string::npos)
+            throw std::invalid_argument("Invalid MIDI port name");
     std::ostringstream out;
     out.imbue(std::locale::classic());
-    out << "1 " << std::quoted(preferences.input);
-    for (const auto &m : preferences.mappings)
+    out << "2 " << std::quoted(preferences.input) << ' ' << std::quoted(preferences.output);
+    for (const auto &m : preferences.mappings) {
         out << ' ' << static_cast<unsigned>(m.control.kind) << ' ' << m.control.channel << ' '
             << m.control.number << ' ' << static_cast<unsigned>(m.mode) << ' ' << m.target.pool
             << ' ' << m.target.page << ' ' << m.target.executor << ' ' << m.invert << ' '
-            << m.minimum << ' ' << m.maximum << ' ' << m.sensitivity;
+            << m.minimum << ' ' << m.maximum << ' ' << m.sensitivity << ' ' << bool(m.feedback);
+        if (m.feedback)
+            out << ' ' << m.feedback->channel << ' ' << m.feedback->number << ' ' << m.feedback->off
+                << ' ' << m.feedback->on;
+    }
     return out.str();
 }
 ExecutorPreferences parse_executor_preferences(std::string_view text) {
@@ -93,8 +125,10 @@ ExecutorPreferences parse_executor_preferences(std::string_view text) {
     input.imbue(std::locale::classic());
     unsigned version = 0;
     ExecutorPreferences prefs;
-    if (!(input >> version >> std::quoted(prefs.input)) || version != 1)
+    if (!(input >> version >> std::quoted(prefs.input)) || (version != 1 && version != 2))
         throw std::invalid_argument("Invalid executor preferences version");
+    if (version == 2 && !(input >> std::quoted(prefs.output)))
+        throw std::invalid_argument("Missing MIDI output preference");
     while (input >> std::ws && input.peek() != std::char_traits<char>::eof()) {
         ExecutorMapping m;
         unsigned kind = 0, mode = 0;
@@ -105,6 +139,17 @@ ExecutorPreferences parse_executor_preferences(std::string_view text) {
             throw std::invalid_argument("Invalid executor assignment record");
         m.control.kind = static_cast<MidiKind>(kind);
         m.mode = static_cast<ExecutorMode>(mode);
+        if (version == 2) {
+            bool feedback = false;
+            if (!(input >> feedback))
+                throw std::invalid_argument("Missing MIDI feedback flag");
+            if (feedback) {
+                FeedbackOutput binding;
+                if (!(input >> binding.channel >> binding.number >> binding.off >> binding.on))
+                    throw std::invalid_argument("Invalid MIDI feedback record");
+                m.feedback = binding;
+            }
+        }
         prefs.mappings.push_back(m);
     }
     (void)serialize_executor_preferences(prefs);
@@ -125,9 +170,14 @@ void ExecutorRouter::arm(std::string_view prefix) {
         throw std::logic_error("Assign at least one active executor control");
     ma3_command_address(prefix);
     states_.assign(mappings_.size(), {});
-    for (std::size_t i = 0; i < mappings_.size(); ++i)
-        if (mappings_[i].mode != ExecutorMode::Disabled)
-            states_[i].address = address_for(mappings_[i], prefix);
+    for (std::size_t i = 0; i < mappings_.size(); ++i) {
+        auto map = mappings_[i];
+        map.target.page = effective_page(map);
+        if (!mappings_[i].target.page && !map.target.pool && !command_mode(map.mode))
+            map.target.pool = pool_;
+        if (map.target.page && map.mode != ExecutorMode::Disabled)
+            states_[i].address = address_for(map, prefix);
+    }
     active_ = true;
 }
 bool ExecutorRouter::disarm(const Send &send) noexcept {
@@ -155,6 +205,8 @@ void ExecutorRouter::input(const MidiEvent &event, const Send &send) {
     const auto index = static_cast<std::size_t>(found - mappings_.begin());
     auto &state = states_[index];
     const auto mode = found->mode;
+    if (state.address.empty())
+        return;
     if (mode == ExecutorMode::Fader || mode == ExecutorMode::FaderCommand) {
         state.pending = std::min(event.value, 127u);
     } else if (note_mode(mode)) {
@@ -166,8 +218,16 @@ void ExecutorRouter::input(const MidiEvent &event, const Send &send) {
             if (down)
                 state.pressed = true;
             send({state.address, {std::int32_t(down)}});
-        } else if (down)
-            send({state.address, {"Go+ Page " + target_number(found->target)}});
+        } else if (down) {
+            auto target = found->target;
+            target.page = effective_page(*found);
+            if (mode == ExecutorMode::Page) {
+                send({state.address, {"Page " + std::to_string(target.page)}});
+                page_request_ = target.page;
+            } else {
+                send({state.address, {"Go+ Page " + target_number(target)}});
+            }
+        }
         state.pressed = down;
     } else if (const auto steps = platform_relative(event.value)) {
         if (turns_.size() == 128)
@@ -190,10 +250,11 @@ void ExecutorRouter::send_fader(std::size_t index, unsigned raw, const Send &sen
         m.mode == ExecutorMode::FaderCommand ? (numerator + 63) / 127 : numerator;
     if (state.last == wire_value)
         return;
+    auto target = m.target;
+    target.page = effective_page(m);
     if (m.mode == ExecutorMode::FaderCommand)
         send({state.address,
-              {"FaderMaster Page " + target_number(m.target) + " At " +
-               std::to_string(wire_value)}});
+              {"FaderMaster Page " + target_number(target) + " At " + std::to_string(wire_value)}});
     else
         send({state.address, {static_cast<float>(wire_value) / 127.f}});
     state.last = wire_value;
@@ -221,5 +282,23 @@ void ExecutorRouter::flush(const Send &send) {
         if (!--turn.repeats)
             turns_.pop_front();
     }
+}
+unsigned ExecutorRouter::effective_page(const ExecutorMapping &map) const {
+    return map.target.page ? map.target.page : page_;
+}
+bool ExecutorRouter::set_page(unsigned page, std::string_view prefix, const Send &send,
+                              unsigned pool) {
+    if (page_ == page && pool_ == pool)
+        return true;
+    const bool armed = active_;
+    const bool released = disarm(send);
+    page_ = page;
+    pool_ = pool;
+    if (armed && released)
+        arm(prefix);
+    return released;
+}
+std::optional<unsigned> ExecutorRouter::take_page_request() {
+    return std::exchange(page_request_, std::nullopt);
 }
 } // namespace brasscue

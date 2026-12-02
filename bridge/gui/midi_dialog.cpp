@@ -2,6 +2,7 @@
 #include "midi_dialog.hpp"
 #include "../src/midi/surface_runtime.hpp"
 #include "dark_theme.hpp"
+#include "feedback_dialog.hpp"
 #include <algorithm>
 #include <stdexcept>
 #include <wx/config.h>
@@ -20,7 +21,7 @@ class MidiDialog final : public wxDialog {
         auto *ports = new wxFlexGridSizer(2, FromDIP(6), FromDIP(8));
         ports->AddGrowableCol(1);
         input_ = Choice(ports, "MIDI input");
-        output_ = Choice(ports, "MIDI outputs (inspection only)");
+        output_ = Choice(ports, "MIDI output");
         root->Add(ports, 0, wxEXPAND | wxALL, FromDIP(10));
 
         auto *controls = new wxBoxSizer(wxHORIZONTAL);
@@ -31,6 +32,12 @@ class MidiDialog final : public wxDialog {
                 runtime_.ma3().disarm();
             else
                 runtime_.arm();
+        });
+        output_connect_ = AddButton(controls, "Connect MIDI output", [this] {
+            if (runtime_.output_connected())
+                runtime_.disconnect_output();
+            else
+                runtime_.connect_output(SelectedOutput());
         });
         root->Add(controls, 0, wxLEFT | wxRIGHT, FromDIP(10));
 
@@ -56,10 +63,10 @@ class MidiDialog final : public wxDialog {
         channel_ = Spin(form, "MIDI channel", 1, 16);
         number_ = Spin(form, "CC or note number", 0, 127);
         mode_ = Choice(form, "Executor action");
-        for (unsigned i = 0; i <= static_cast<unsigned>(ExecutorMode::Percent); ++i)
+        for (unsigned i = 0; i <= static_cast<unsigned>(ExecutorMode::Page); ++i)
             mode_->Append(executor_mode_name(static_cast<ExecutorMode>(i)));
         pool_ = Spin(form, "Data pool (0 = selected)", 0, 9999);
-        page_ = Spin(form, "Page", 1, 9999);
+        page_ = Spin(form, "Page (0 = follow MA3)", 0, 9999);
         executor_ = Spin(form, "Executor", 1, 9999);
         minimum_ = Spin(form, "Fader minimum", 0, 100);
         maximum_ = Spin(form, "Fader maximum", 0, 100);
@@ -86,6 +93,19 @@ class MidiDialog final : public wxDialog {
         remove_ = AddButton(editing, "Remove", [this] { Remove(); });
         AddButton(editing, "Save preferences", [this] { Save(); });
         root->Add(editing, 0, wxEXPAND | wxALL, FromDIP(10));
+        auto *feedback = new wxBoxSizer(wxHORIZONTAL);
+        AddButton(feedback, "Feedback binding...", [this] {
+            const int selected = list_->GetSelection();
+            if (selected == wxNOT_FOUND)
+                throw std::logic_error("Select an executor assignment first");
+            auto maps = Mappings();
+            if (EditFeedbackBinding(this, maps.at(static_cast<unsigned>(selected)))) {
+                runtime_.configure(std::move(maps));
+                Populate(selected);
+            }
+        });
+        AddButton(feedback, "Feedback monitor...", [this] { ShowFeedbackMonitor(this, runtime_); });
+        root->Add(feedback, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
 
         root->Add(new wxStaticText(this, wxID_ANY, "Recent MIDI input"), 0, wxLEFT | wxRIGHT,
                   FromDIP(10));
@@ -152,38 +172,52 @@ class MidiDialog final : public wxDialog {
                 return;
             auto prefs = parse_executor_preferences(saved.utf8_string());
             preferred_ = std::move(prefs.input);
+            preferred_output_ = std::move(prefs.output);
             if (!runtime_.ma3().configured())
-                runtime_.ma3().configure(std::move(prefs.mappings));
+                runtime_.configure(std::move(prefs.mappings));
         } catch (const std::exception &error) {
             notice_ = error.what();
         }
     }
     void Save() {
         const auto record = serialize_executor_preferences(
-            {SelectedInput().empty() ? preferred_ : SelectedInput(), Mappings()});
+            {SelectedInput().empty() ? preferred_ : SelectedInput(), Mappings(),
+             SelectedOutput().empty() ? preferred_output_ : SelectedOutput()});
         if (!preferences_.Write("/Executor/Settings", wxString::FromUTF8(record)) ||
             !preferences_.Flush())
             throw std::runtime_error("Unable to save executor preferences");
         if (!SelectedInput().empty())
             preferred_ = SelectedInput();
+        if (!SelectedOutput().empty())
+            preferred_output_ = SelectedOutput();
         notice_ = "Preferences saved";
     }
     std::string SelectedInput() const {
         const int index = input_->GetSelection();
         return index == wxNOT_FOUND ? std::string{} : inputs_.at(static_cast<unsigned>(index));
     }
+    std::string SelectedOutput() const {
+        const int index = output_->GetSelection();
+        return index == wxNOT_FOUND ? std::string{} : outputs_.at(static_cast<unsigned>(index));
+    }
     void RefreshPorts() {
         const auto selected = runtime_.connected() ? runtime_.device() : SelectedInput();
+        const auto selected_output =
+            runtime_.output_connected() ? runtime_.output_device() : SelectedOutput();
         auto ports = MidiDevice::ports();
         inputs_ = std::move(ports.inputs);
+        outputs_ = std::move(ports.outputs);
         input_->Clear();
         output_->Clear();
         for (const auto &name : inputs_)
             input_->Append(wxString::FromUTF8(name));
-        for (const auto &name : ports.outputs)
+        for (const auto &name : outputs_)
             output_->Append(wxString::FromUTF8(name));
-        if (!ports.outputs.empty())
-            output_->SetSelection(0);
+        const auto &wanted_output = selected_output.empty() ? preferred_output_ : selected_output;
+        const auto found_output = std::find(outputs_.begin(), outputs_.end(), wanted_output);
+        if (found_output != outputs_.end() &&
+            std::count(outputs_.begin(), outputs_.end(), wanted_output) == 1)
+            output_->SetSelection(static_cast<int>(found_output - outputs_.begin()));
         const auto &wanted = selected.empty() ? preferred_ : selected;
         const auto found = std::find(inputs_.begin(), inputs_.end(), wanted);
         if (found != inputs_.end() && std::count(inputs_.begin(), inputs_.end(), wanted) == 1)
@@ -220,7 +254,8 @@ class MidiDialog final : public wxDialog {
         for (const auto &entry : Mappings())
             list_->Append(wxString::FromUTF8(
                 describe_control(entry.control) + " | " + executor_mode_name(entry.mode) + " | " +
-                std::to_string(entry.target.page) + "." + std::to_string(entry.target.executor)));
+                (entry.target.page ? std::to_string(entry.target.page) : "Follow") + "." +
+                std::to_string(entry.target.executor) + (entry.feedback ? " | Feedback" : "")));
         list_->SetSelection(selected);
     }
     void Apply() {
@@ -239,9 +274,12 @@ class MidiDialog final : public wxDialog {
             selected = static_cast<int>(assignments.size());
             assignments.push_back(entry);
         } else {
-            assignments.at(static_cast<unsigned>(selected)) = entry;
+            auto &previous = assignments.at(static_cast<unsigned>(selected));
+            if (previous.mode == entry.mode)
+                entry.feedback = previous.feedback;
+            previous = entry;
         }
-        runtime_.ma3().configure(std::move(assignments));
+        runtime_.configure(std::move(assignments));
         Populate(selected);
     }
     void Remove() {
@@ -250,7 +288,7 @@ class MidiDialog final : public wxDialog {
             return;
         auto assignments = Mappings();
         assignments.erase(assignments.begin() + selected);
-        runtime_.ma3().configure(std::move(assignments));
+        runtime_.configure(std::move(assignments));
         Populate();
         LoadAssignment({});
     }
@@ -269,6 +307,9 @@ class MidiDialog final : public wxDialog {
         SetLabel(arm_, armed ? "Disarm executor control" : "Arm executor control");
         SetLabel(learn_, runtime_.ma3().learning() ? "Cancel Learn" : "MIDI Learn");
         input_->Enable(!connected);
+        output_->Enable(!runtime_.output_connected());
+        SetLabel(output_connect_,
+                 runtime_.output_connected() ? "Disconnect MIDI output" : "Connect MIDI output");
         learn_->Enable(connected);
         arm_->Enable(connected && osc);
         remove_->Enable(list_->GetSelection() != wxNOT_FOUND);
@@ -298,8 +339,8 @@ class MidiDialog final : public wxDialog {
     SurfaceRuntime &runtime_;
     wxConfig preferences_;
     wxTimer timer_;
-    std::vector<std::string> inputs_;
-    std::string preferred_, notice_;
+    std::vector<std::string> inputs_, outputs_;
+    std::string preferred_, preferred_output_, notice_;
     std::uint64_t revision_ = 0;
     wxChoice *input_, *output_, *kind_, *mode_;
     wxSpinCtrl *channel_, *number_, *pool_, *page_, *executor_, *minimum_, *maximum_, *sensitivity_;
@@ -307,7 +348,7 @@ class MidiDialog final : public wxDialog {
     wxListBox *list_;
     wxTextCtrl *log_;
     wxStaticText *status_;
-    wxButton *connect_, *arm_, *learn_, *remove_;
+    wxButton *connect_, *output_connect_, *arm_, *learn_, *remove_;
 };
 } // namespace
 

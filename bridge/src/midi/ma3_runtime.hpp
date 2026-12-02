@@ -1,7 +1,7 @@
 // BrassCue - GPL-3.0. Shared application OSC session and executor routing.
 #pragma once
 #include "../osc/ma3_osc.hpp"
-#include "executor_mapping.hpp"
+#include "ma3_feedback.hpp"
 #include <utility>
 
 namespace brasscue {
@@ -31,6 +31,18 @@ class Ma3Runtime {
     }
     void input(const MidiEvent &event);
     void tick();
+    void receive(std::uint64_t now);
+    void flush();
+    void resync();
+    const Ma3Feedback &feedback() const {
+        return feedback_;
+    }
+    bool waiting_for_page() const {
+        return requested_page_.has_value();
+    }
+    std::optional<OscTime> last_feedback_time() const {
+        return last_feedback_time_;
+    }
     const Ma3OscSession &osc() const {
         return session_;
     }
@@ -54,6 +66,9 @@ class Ma3Runtime {
     Ma3OscSession session_;
     Ma3OscSettings settings_;
     ExecutorRouter router_;
+    Ma3Feedback feedback_;
+    std::optional<unsigned> requested_page_;
+    std::optional<OscTime> last_feedback_time_;
     const ExecutorRouter::Send route_ = [this](const OscMessage &message) { send(message); };
     std::deque<std::string> log_;
     std::string error_;
