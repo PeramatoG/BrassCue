@@ -7,8 +7,8 @@ namespace brasscue {
 class MotorFeedback {
   public:
     using Send = std::function<void(const std::array<unsigned char, 3> &)>;
-    void arm(bool motors, bool leds, const std::vector<ExecutorMapping> &maps,
-             const Ma3Feedback &feedback, std::uint64_t now);
+    void arm(bool motors, bool leds, const Ma3Feedback &feedback, std::uint64_t now);
+    void interrupt(std::string reason);
     void disarm();
     void configure(const std::vector<ExecutorMapping> &maps);
     bool active() const {

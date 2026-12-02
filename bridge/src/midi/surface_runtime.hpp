@@ -56,6 +56,6 @@ class SurfaceRuntime {
     MotorFeedback motors_;
     std::string name_, output_name_, error_;
     std::deque<std::string> log_;
-    std::uint64_t log_revision_ = 0, next_presence_check_ = 0;
+    std::uint64_t log_revision_ = 0, next_presence_check_ = 0, armed_osc_revision_ = 0;
 };
 } // namespace brasscue

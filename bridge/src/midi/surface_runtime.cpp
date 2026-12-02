@@ -56,6 +56,9 @@ void SurfaceRuntime::tick(std::uint64_t now) {
             error_ = error.what();
         }
     }
+    if (motors_.active() &&
+        (armed_osc_revision_ != ma3_.connection_revision() || ma3_.feedback().timed_out(now)))
+        motors_.interrupt("OSC or MA3 feedback interrupted. Outputs disarmed");
     ma3_.receive(now);
     const auto batch = device_.drain();
     if (batch.overflow) {
@@ -94,7 +97,8 @@ void SurfaceRuntime::arm_feedback(bool motors, bool leds) {
         throw std::logic_error("Motor feedback requires a current MIDI input to detect motion");
     if (ma3_.learning() || ma3_.waiting_for_page())
         throw std::logic_error("Finish MIDI Learn or wait for MA3 to confirm the new page");
-    motors_.arm(motors, leds, ma3_.router().mappings(), ma3_.feedback(), feedback_clock());
+    motors_.arm(motors, leds, ma3_.feedback(), feedback_clock());
+    armed_osc_revision_ = ma3_.connection_revision();
 }
 void SurfaceRuntime::event(const MidiEvent &event, std::uint64_t now) {
     auto detail = describe_control(event.control);

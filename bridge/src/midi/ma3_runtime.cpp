@@ -14,6 +14,7 @@ void Ma3Runtime::start(Ma3OscSettings settings) {
     error_.clear();
 }
 void Ma3Runtime::stop() noexcept {
+    ++connection_revision_;
     disarm();
     session_.stop();
     feedback_.reset();

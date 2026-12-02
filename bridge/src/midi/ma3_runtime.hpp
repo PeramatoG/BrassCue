@@ -34,6 +34,9 @@ class Ma3Runtime {
     void receive(std::uint64_t now);
     void flush();
     void resync();
+    std::uint64_t connection_revision() const {
+        return connection_revision_;
+    }
     const Ma3Feedback &feedback() const {
         return feedback_;
     }
@@ -72,7 +75,7 @@ class Ma3Runtime {
     const ExecutorRouter::Send route_ = [this](const OscMessage &message) { send(message); };
     std::deque<std::string> log_;
     std::string error_;
-    std::uint64_t log_revision_ = 0;
+    std::uint64_t log_revision_ = 0, connection_revision_ = 0;
     std::optional<MidiControl> learned_;
     bool learning_ = false, configured_ = false;
 };

@@ -39,14 +39,12 @@ void MotorFeedback::configure(const std::vector<ExecutorMapping> &maps) {
             slots_.push_back(Slot{map, {}, {}, {}, {}, 0, 0, 0, {}});
     error_.clear();
 }
-void MotorFeedback::arm(bool motors, bool leds, const std::vector<ExecutorMapping> &maps,
-                        const Ma3Feedback &feedback, std::uint64_t now) {
+void MotorFeedback::arm(bool motors, bool leds, const Ma3Feedback &feedback, std::uint64_t now) {
     if ((!motors && !leds) || !feedback.fresh(now))
         throw std::logic_error("Select a feedback mode and wait for a fresh MA3 snapshot");
     bool valid_motor = false, valid_led = false;
-    for (const auto &map : maps) {
-        if (!map.feedback)
-            continue;
+    for (const auto &slot : slots_) {
+        const auto &map = slot.map;
         const auto *state = feedback.find(map.target, now);
         if (!state)
             continue;
@@ -64,6 +62,10 @@ void MotorFeedback::arm(bool motors, bool leds, const std::vector<ExecutorMappin
     motors_ = motors;
     leds_ = leds;
     error_.clear();
+}
+void MotorFeedback::interrupt(std::string reason) {
+    disarm();
+    error_ = std::move(reason);
 }
 void MotorFeedback::disarm() {
     motors_ = leds_ = false;

@@ -104,11 +104,11 @@ void motor() {
     runtime.configure(mappings);
     std::vector<Packet> sent;
     const auto sink = [&](const Packet &bytes) { sent.push_back(bytes); };
-    rejects([&] { runtime.arm(true, false, mappings, feedback, 100); });
+    rejects([&] { runtime.arm(true, false, feedback, 100); });
     CHECK(wire(feedback, row("snapshot", 1, 1, 201, 0, 0), 100));
     runtime.tick(feedback, 100, sink);
     CHECK(sent.empty());
-    runtime.arm(true, true, mappings, feedback, 100);
+    runtime.arm(true, true, feedback, 100);
     runtime.tick(feedback, 100, sink);
     CHECK(sent == std::vector<Packet>{{0xb0, 40, 0}, {0x80, 32, 0}});
     CHECK(runtime.input({fader, 1, {}}, 105));
@@ -141,17 +141,17 @@ void motor() {
     const auto disabled_count = sent.size();
     runtime.tick(feedback, 1650, sink);
     CHECK(sent.size() == disabled_count);
-    runtime.arm(true, false, mappings, feedback, 1650);
+    runtime.arm(true, false, feedback, 1650);
     CHECK(wire(feedback, row("delta", 6, 2, 201, 0), 1870));
     runtime.tick(feedback, 1870,
                  [](const Packet &) { throw std::runtime_error("MIDI unavailable"); });
     CHECK(!runtime.active() && runtime.error() == "MIDI unavailable");
-    runtime.arm(true, false, mappings, feedback, 1880);
+    runtime.arm(true, false, feedback, 1880);
     CHECK(wire(feedback, frame("stop", 7, 2), 1900));
     runtime.tick(feedback, 1900, sink);
     CHECK(!runtime.active());
     CHECK(wire(feedback, row("snapshot", 1, 2, 201, 60, -1, 2, 1, 1, 0, next), 1950));
-    runtime.arm(true, false, mappings, feedback, 1950);
+    runtime.arm(true, false, feedback, 1950);
     runtime.tick(feedback, 3451, sink);
     CHECK(!runtime.active());
 }
@@ -233,8 +233,9 @@ void loopback() {
     bridge.input({fader, 127, {}});
     bridge.flush();
     CHECK(next_command().address == "/gma3/DataPool1/Page3/Fader201");
+    const auto revision = bridge.connection_revision();
     bridge.stop();
-    CHECK(!bridge.feedback().fresh(121));
+    CHECK(bridge.connection_revision() != revision && !bridge.feedback().fresh(121));
 }
 
 void no_winmm_sysex() {
