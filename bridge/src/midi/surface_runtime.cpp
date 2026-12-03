@@ -20,6 +20,7 @@ void SurfaceRuntime::disconnect() noexcept {
     ma3_.disarm();
     disconnect_output();
     device_->close();
+    motors_.forget_input();
     name_.clear();
     ma3_.cancel_learn();
 }
@@ -35,11 +36,12 @@ void SurfaceRuntime::arm() {
     if (motors_.settling(feedback_clock()))
         throw std::logic_error("Wait for the last motor movement before arming executor control");
     ma3_.cancel_learn();
-    device_->drain(true);
+    if (!drain_motion(feedback_clock()))
+        throw std::runtime_error("MIDI input backlog. Wait and arm executor control again");
     ma3_.arm();
     error_.clear();
 }
-void SurfaceRuntime::learn() {
+void SurfaceRuntime::learn(MidiLearn filter) {
     if (motor_diagnostic_active())
         throw std::logic_error("End motor diagnostics before learning MIDI");
     if (!connected())
@@ -47,13 +49,14 @@ void SurfaceRuntime::learn() {
     motors_.disarm();
     if (motors_.settling(feedback_clock()))
         throw std::logic_error("Wait for the last motor movement before learning MIDI");
-    device_->drain(true);
-    ma3_.begin_learn();
+    if (!drain_motion(feedback_clock()))
+        throw std::runtime_error("MIDI input backlog. Wait and start MIDI Learn again");
+    ma3_.begin_learn(filter);
 }
 void SurfaceRuntime::tick(std::uint64_t now) {
-    // Drop queued diagnostic input before leaving the temporary mode.
+    // Observe queued diagnostic input without routing it when the mode expires.
     if (diagnostic_ && now >= diagnostic_->deadline) {
-        device_->drain(true);
+        drain_motion(now);
         end_motor_diagnostic();
     }
     if ((connected() || output_connected()) && now >= next_presence_check_) {
@@ -78,15 +81,18 @@ void SurfaceRuntime::tick(std::uint64_t now) {
     const auto batch = device_->drain();
     if (batch.overflow) {
         disarm_feedback();
+        motors_.forget_input();
         ma3_.disarm();
         ma3_.cancel_learn();
         error_ = "MIDI event queue overflow. Executor control disarmed";
+    } else {
+        for (const auto &message : batch.events)
+            event(message, now);
     }
-    for (const auto &message : batch.events)
-        event(message, now);
     ma3_.flush();
-    if (!ma3_.waiting_for_page() || ma3_.feedback().timed_out(now))
-        motors_.tick(ma3_.feedback(), now, [this](const auto &packet) { device_->send(packet); });
+    motors_.tick(
+        ma3_.feedback(), now, [this](const auto &packet) { device_->send(packet); },
+        !ma3_.waiting_for_page() && batch.events.size() < kMidiDrainLimit);
 }
 void SurfaceRuntime::configure(std::vector<ExecutorMapping> mappings) {
     validate_mappings(mappings);
@@ -115,6 +121,8 @@ void SurfaceRuntime::arm_feedback(bool motors, bool leds) {
         throw std::logic_error("Motor feedback requires a current MIDI input to detect motion");
     if (ma3_.learning() || ma3_.waiting_for_page())
         throw std::logic_error("Finish MIDI Learn or wait for MA3 to confirm the new page");
+    if (motors && motors_.settling(feedback_clock()))
+        throw std::logic_error("Wait for the last motor movement before arming live feedback");
     motors_.arm(motors, leds, ma3_.feedback(), feedback_clock());
     armed_osc_revision_ = ma3_.connection_revision();
 }
@@ -150,13 +158,10 @@ MotorFeedback::Packet SurfaceRuntime::send_motor_diagnostic(unsigned value, std:
     if (!diagnostic_ || now >= diagnostic_->deadline)
         throw std::logic_error("Arm the diagnostic to send a position");
     // Handle the latest physical movement before considering the manual write.
-    const auto batch = device_->drain();
-    if (batch.overflow || batch.events.size() == 64) {
+    if (!drain_motion(now)) {
         end_motor_diagnostic();
         throw std::runtime_error("MIDI input backlog. Motor diagnostic disarmed");
     }
-    for (const auto &message : batch.events)
-        motors_.input(message, now);
     if (const auto *error = motor_diagnostic_block(now))
         throw std::logic_error(error);
     try {
@@ -169,18 +174,48 @@ MotorFeedback::Packet SurfaceRuntime::send_motor_diagnostic(unsigned value, std:
         throw;
     }
 }
-void SurfaceRuntime::event(const MidiEvent &event, std::uint64_t now) {
+bool SurfaceRuntime::drain_motion(std::uint64_t now) {
+    const auto batch = device_->drain();
+    if (batch.overflow || batch.events.size() >= kMidiDrainLimit) {
+        disarm_feedback();
+        motors_.forget_input();
+        ma3_.disarm();
+        ma3_.cancel_learn();
+        return false;
+    }
+    for (const auto &message : batch.events)
+        event(message, now, false);
+    return true;
+}
+void SurfaceRuntime::event(const MidiEvent &event, std::uint64_t now, bool route) {
     auto detail = describe_control(event.control);
-    if (event.control.kind == MidiKind::Note)
-        detail += event.value ? " Down " : " Up ";
+    const bool note = event.control.kind == MidiKind::Note;
+    const bool touch = note && motors_.is_touch_sensor(event.control);
+    if (note)
+        detail += touch ? (event.value ? " Touch press " : " Touch release ")
+                        : (event.value ? " Down " : " Up ");
     else
         detail += " Value ";
-    log_.push_back(describe_osc_time(event.time) + " " + detail + std::to_string(event.value) +
-                   "\n");
+    detail += std::to_string(event.value);
+    const auto &mappings = ma3_.router().mappings();
+    const bool absolute = event.control.kind == MidiKind::PitchBend ||
+                          (event.control.kind == MidiKind::Cc &&
+                           (ma3_.learning_absolute() ||
+                            std::any_of(mappings.begin(), mappings.end(), [&](const auto &map) {
+                                return is_motor_mode(map.mode) && map.control == event.control;
+                            })));
+    if (absolute) {
+        const auto tenths = scale_midi_position(event.value, midi_max(event.control.kind), 1000);
+        detail += " (" + std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + "%)";
+    }
+    if (event.bytes)
+        detail += " [" + describe_midi_packet(*event.bytes) + "]";
+    log_.push_back(describe_osc_time(event.time) + " " + detail + "\n");
     if (log_.size() > 100)
         log_.pop_front();
     ++log_revision_;
-    if (!motors_.input(event, now) && !motor_diagnostic_active())
+    const bool consumed = motors_.input(event, now);
+    if (route && !motor_diagnostic_active() && (!consumed || (touch && ma3_.learning_touch())))
         ma3_.input(event);
 }
 std::string SurfaceRuntime::log() const {

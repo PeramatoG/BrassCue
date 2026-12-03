@@ -27,10 +27,12 @@ stream as the authority for BrassCue motor/LED feedback.
    The plugin uses one in-memory run guard and leaves show objects untouched.
 5. In BrassCue, enable OSC and open **Tools → MIDI executor control**. Connect
    the Platform M+ input and output explicitly. Apply a **Fader OSC** or
-   **Fader command** assignment. In **Feedback binding…**, check **Enable this
-   verified MIDI output** and enter its output channel and CC. Start with
-   fader 1 (channel 1, CC40) from the previously observed iMap configuration.
-   Other motor CCs, including fader 9, require explicit verified assignments.
+   **Fader command** assignment using the input learned from the hardware.
+   In **Feedback binding…**, check **Enable this verified MIDI output** and
+   choose the output type, channel and, for Control Change, CC number.
+   Verify one motor in the standalone diagnostic before arming live feedback.
+   The [Platform M+ hardware procedure](PLATFORM_MPLUS.md#motor-hardware-acceptance)
+   gives three separate input/output configurations and expected bytes.
 6. Set page 0 on an assignment to follow MA3's reported page. A mapped
    **Select MA3 page** note sends `Page N` with `N` above zero. The bridge
    waits for a new snapshot of that page before using follow routes or moving
@@ -43,15 +45,40 @@ stream as the authority for BrassCue motor/LED feedback.
    state and waits for the next scheduled snapshot. Arm executor control in
    the parent dialog too for physical controls to change MA3.
 
-A fader output spans the input assignment's minimum and maximum, applies its
-inversion flag and rounds to MIDI 0–127. Duplicate positions are suppressed.
-The motor echo filter tracks the latest target with a two-byte tolerance and
-a 350 ms window. Opposing movement clears the echo window and inhibits output
-for at least 550 ms, until a fresh report confirms the current MA3 state.
-Same-direction movement near a motor command can be indistinguishable from
-echo. No touch MIDI message is verified for the current User Define mapping,
-so this build uses movement suppression. Disarming stops future sends; any
-movement already accepted by the hardware is controlled by the device.
+A fader maps the raw input span to the assignment's minimum and maximum with
+optional inversion. The motor applies the inverse mapping to the MA3 level
+and quantizes to the chosen output range. Control Change is 0–127. Pitch
+Bend is an unsigned absolute 0–16383, identified by channel with no message
+number. Either input type can drive either motor output type. Direct OSC
+preserves the input resolution. Command-based faders round to whole percent.
+Identical output positions are suppressed.
+
+The motor echo filter compares normalized positions for 350 ms after a send.
+Its tolerance is approximately two CC steps (1.6% of travel), including on
+devices that quantize Pitch Bend to fewer effective steps. Mixed CC/Pitch
+Bend packets received on the configured output identity are kept out of
+executor routing. On the fader's input identity, opposing movement clears
+the echo window and pauses feedback for at least 550 ms. Without usable touch
+notes, deliberate movement in the motor's direction and delayed or
+nonmonotonic hardware echoes can be difficult to classify. Test those cases
+on the actual surface before using live motor feedback.
+
+Use **Enable touch protection** and enter a verified Note channel and number,
+or use **Learn touch sensor** to capture a Note press. Verify both transitions.
+Nonzero Note On presses. Note Off or zero-velocity Note On releases. A touch
+Note must be dedicated to one fader. With touch active, BrassCue blocks new
+commands to that motor and passes fader movement to armed executor routing.
+Release requires the movement settling interval and a newer authoritative row
+for the mapped executor. A heartbeat alone does not refresh that row. The next
+periodic snapshot can qualify if the level did not change.
+
+After connecting MIDI input or editing mappings, a configured sensor starts
+with unknown state. Press and release it before testing. A lost release keeps
+the motor inhibited until a valid release arrives. A MIDI input overrun also
+invalidates touch state. Device or OSC interruption, publisher timeout or
+restart, and MIDI output failure require explicit rearming. Disarming stops
+new sends; any movement already accepted by the hardware is controlled by the
+device. Page changes wait for coherent state and preserve touch protection.
 
 LED bindings use explicitly supplied note, channel and velocity values.
 Verify them with the hardware before arming. Known active/off playback drives
@@ -105,8 +132,9 @@ Start from one binding for fader 1 and keep the physical travel clear. Open
 both MIDI ports, establish OSC, run the plugin and check that the monitor
 shows a valid MA3 level before arming.
 
-1. In MA3, set the mapped executor to 0%, 50%, and 100%. Check the monitor
-   and physical motion against MIDI 0, 64, and 127.
+1. In MA3, set the mapped executor to its minimum, midpoint and maximum.
+   With a 0–100 span and no inversion, expect 0, 64 and 127 for CC, or 0,
+   8192 and 16383 for Pitch Bend.
 2. Move the physical fader slowly and then rapidly. Verify MA3 responds and
    the motor echo does not generate another executor movement. Check the
    behaviour when the operator reverses during motor travel.
@@ -137,21 +165,29 @@ page resolution and delta publishing. The implementation uses original code.
 
 In **MIDI executor control**, connect the input and output and select a fader
 assignment. **Feedback binding…** opens the editor for supported fader and button
-assignments. Save a verified motor CC there. In **Feedback monitor… → Motor
-diagnostics…**, select the binding and verify the output device, channel and CC.
-Keep the fader travel clear.
+assignments. Select the motor output type and channel there, with a CC number
+for Control Change. In **Feedback monitor… → Motor diagnostics…**, select the
+binding and check the output device, message identity and value range. Keep
+the fader travel clear and start with OSC disabled.
 
 Click **Arm diagnostic**. BrassCue disarms live motor and LED feedback, releases
 any held executor keys and pauses MIDI-to-MA3 routing. The diagnostic expires
-after 30 seconds. Enter a value from 0 to 127, or use 0, 64 or 127 to fill the
-field. Click **Send position** for each separate move. The on-screen hex bytes
-confirm local MIDI transmission. Observe the physical fader to verify movement.
-Physical movement or a recent motor send can temporarily block another send.
+after 30 seconds. Enter a raw position within the displayed range, or use the
+0%, 25%, 50%, 75% or 100% buttons to fill the field. The percentage shown is
+the requested position before each explicit **Send position**. The on-screen
+hex bytes confirm local MIDI transmission. The input observation is shown
+separately because the device may echo messages over MIDI. Watch the physical
+fader to verify movement. Recent movement or a motor send temporarily blocks
+another send. A touched or unknown configured sensor blocks any send.
 Closing or disarming the diagnostic leaves live feedback disarmed.
 
 If the send control stays disabled, check that both MIDI ports are current,
-the selected binding is enabled, and the fader has settled. A send error
-disarms the diagnostic. Check the output device and iMap before arming again.
+the selected binding is enabled, and the fader has settled. If a verified
+touch sensor is configured, press and release the fader and check the MIDI
+input log. A send error disarms the diagnostic. If the bytes look correct
+and the motor stays still, record the device mode, output name, exact bytes
+and any incoming MIDI. A local send provides no evidence of a firmware issue
+or a required handshake.
 
 If Visual Studio reports a first-chance exception while opening the binding
 editor, note whether the editor still opens and whether Cancel and Save

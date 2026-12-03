@@ -48,17 +48,20 @@ void Ma3Runtime::configure(std::vector<ExecutorMapping> mappings) {
     resync();
     configured_ = true;
 }
-void Ma3Runtime::begin_learn() {
+void Ma3Runtime::begin_learn(MidiLearn filter) {
     disarm();
     cancel_learn();
+    learn_filter_ = filter;
     learning_ = true;
 }
 void Ma3Runtime::input(const MidiEvent &event) {
-    if (!valid_midi_control(event.control))
+    if (!valid_midi_control(event.control) || event.value > midi_max(event.control.kind))
         return;
     if (learning_) {
-        if (event.control.kind == MidiKind::Cc || event.value) {
-            learned_ = event.control;
+        const bool note = event.control.kind == MidiKind::Note;
+        if (note ? event.value && learn_filter_ != MidiLearn::Absolute
+                 : learn_filter_ != MidiLearn::Touch) {
+            learned_ = event;
             learning_ = false;
         }
         return;

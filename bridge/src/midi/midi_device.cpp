@@ -128,7 +128,7 @@ MidiBatch MidiDevice::drain(bool discard) {
     if (!connection_)
         return batch;
     auto &source = *connection_;
-    batch.events.reserve(64);
+    batch.events.reserve(kMidiDrainLimit);
     std::lock_guard<std::mutex> lock(source.mutex);
     batch.overflow = source.overflow;
     source.overflow = false;
@@ -136,7 +136,7 @@ MidiBatch MidiDevice::drain(bool discard) {
         source.next = source.available = 0;
         return batch;
     }
-    const auto count = std::min<std::size_t>(source.available, 64);
+    const auto count = std::min<std::size_t>(source.available, kMidiDrainLimit);
     for (std::size_t i = 0; i < count; ++i)
         batch.events.push_back(source.queue[(source.next + i) % source.queue.size()]);
     source.next = (source.next + count) % source.queue.size();

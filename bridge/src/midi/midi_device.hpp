@@ -14,6 +14,7 @@ struct MidiBatch {
     std::vector<MidiEvent> events;
     bool overflow = false;
 };
+inline constexpr std::size_t kMidiDrainLimit = 64;
 class MidiDevice {
   public:
     MidiDevice();

@@ -5,6 +5,7 @@
 #include <utility>
 
 namespace brasscue {
+enum class MidiLearn { Any, Absolute, Touch };
 class Ma3Runtime {
   public:
     ~Ma3Runtime();
@@ -15,7 +16,7 @@ class Ma3Runtime {
     void arm();
     void disarm() noexcept;
     void configure(std::vector<ExecutorMapping> mappings);
-    void begin_learn();
+    void begin_learn(MidiLearn filter = MidiLearn::Any);
     void cancel_learn() {
         learning_ = false;
         learned_.reset();
@@ -23,7 +24,13 @@ class Ma3Runtime {
     bool learning() const {
         return learning_;
     }
-    std::optional<MidiControl> take_learned() {
+    bool learning_touch() const {
+        return learning_ && learn_filter_ == MidiLearn::Touch;
+    }
+    bool learning_absolute() const {
+        return learning_ && learn_filter_ == MidiLearn::Absolute;
+    }
+    std::optional<MidiEvent> take_learned() {
         return std::exchange(learned_, std::nullopt);
     }
     bool configured() const {
@@ -76,7 +83,8 @@ class Ma3Runtime {
     std::deque<std::string> log_;
     std::string error_;
     std::uint64_t log_revision_ = 0, connection_revision_ = 0;
-    std::optional<MidiControl> learned_;
+    std::optional<MidiEvent> learned_;
+    MidiLearn learn_filter_ = MidiLearn::Any;
     bool learning_ = false, configured_ = false;
 };
 } // namespace brasscue

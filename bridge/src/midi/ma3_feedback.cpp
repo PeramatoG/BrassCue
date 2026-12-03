@@ -158,6 +158,8 @@ bool Ma3Feedback::receive(const OscMessage &message, std::string_view prefix, st
     }
     if (stopped_ || seq <= fence_ || seq < sequence_ || seq < announced_)
         return false;
+    if (packet->observation)
+        packet->observation->observed_at = now;
     if (packet->kind == Kind::Stop && seq > sequence_) {
         resync();
         fence_ = seq;

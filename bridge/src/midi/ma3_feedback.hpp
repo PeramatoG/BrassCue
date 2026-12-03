@@ -11,6 +11,7 @@ struct ExecutorObservation {
     std::optional<float> master;
     std::optional<bool> playback;
     std::string object;
+    std::uint64_t observed_at = 0;
 };
 struct Ma3Page {
     unsigned pool, page;

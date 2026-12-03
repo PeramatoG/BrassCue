@@ -48,6 +48,17 @@ bool is_motor_mode(ExecutorMode mode) {
 bool supports_feedback(ExecutorMode mode) {
     return is_motor_mode(mode) || mode == ExecutorMode::Go || mode == ExecutorMode::Key;
 }
+bool supports_executor_mode(MidiKind input, ExecutorMode mode) {
+    if (static_cast<unsigned>(mode) >= names.size())
+        return false;
+    if (mode == ExecutorMode::Disabled)
+        return true;
+    if (input == MidiKind::Note)
+        return note_mode(mode);
+    if (input == MidiKind::PitchBend)
+        return is_motor_mode(mode);
+    return input == MidiKind::Cc && !note_mode(mode);
+}
 const char *mapping_validation_error(const std::vector<ExecutorMapping> &mappings) {
     if (mappings.size() > kMaxExecutorMappings)
         return "At most 64 executor assignments are supported";
@@ -62,9 +73,8 @@ const char *mapping_validation_error(const std::vector<ExecutorMapping> &mapping
             return "Invalid page, data pool or executor number";
         if (m.minimum > m.maximum || m.maximum > 100 || !m.sensitivity || m.sensitivity > 100)
             return "Invalid fader range or encoder sensitivity";
-        if (m.mode != ExecutorMode::Disabled &&
-            note_mode(m.mode) != (m.control.kind == MidiKind::Note))
-            return "Button modes use Note input and fader/encoder modes use CC";
+        if (!supports_executor_mode(m.control.kind, m.mode))
+            return "Use Note for buttons, CC for encoders, and CC or Pitch Bend for faders";
         if (m.mode == ExecutorMode::Key && !m.target.pool)
             return "Held MA3 keys require an explicit data pool";
         if (command_mode(m.mode) && m.target.pool)
@@ -72,24 +82,30 @@ const char *mapping_validation_error(const std::vector<ExecutorMapping> &mapping
         if (m.feedback) {
             const bool motor = is_motor_mode(m.mode);
             const auto &out = *m.feedback;
-            if (!supports_feedback(m.mode) ||
-                !valid_midi_control(
-                    {motor ? MidiKind::Cc : MidiKind::Note, out.channel, out.number}) ||
+            if (!supports_feedback(m.mode) || !valid_midi_control(out.control()) ||
+                (motor ? out.kind == MidiKind::Note : out.kind != MidiKind::Note) ||
                 out.off > 127 || out.on > 127 || (!motor && (!out.on || out.off == out.on)) ||
                 (motor && (m.minimum == m.maximum || ++motors > 9)))
                 return "Invalid feedback assignment or more than nine motors";
+            if (out.touch) {
+                if (!motor || out.touch->kind != MidiKind::Note || !valid_midi_control(*out.touch))
+                    return "Motor touch sensors require a valid MIDI Note";
+                for (std::size_t j = 0; j < mappings.size(); ++j) {
+                    const auto &other = mappings[j];
+                    if ((other.mode != ExecutorMode::Disabled && *out.touch == other.control) ||
+                        (other.feedback && (*out.touch == other.feedback->control() ||
+                                            (i != j && out.touch == other.feedback->touch))))
+                        return "A touch sensor must have a dedicated MIDI Note";
+                }
+            }
         }
         for (std::size_t j = 0; j < i; ++j) {
             const auto &other = mappings[j];
-            if (m.feedback && other.feedback && m.control.kind == other.control.kind &&
-                m.feedback->channel == other.feedback->channel &&
-                m.feedback->number == other.feedback->number)
+            if (m.feedback && other.feedback && m.feedback->control() == other.feedback->control())
                 return "Each MIDI feedback output may be assigned only once";
             const auto overlaps = [](const ExecutorMapping &binding, const ExecutorMapping &input) {
                 return binding.feedback && input.mode != ExecutorMode::Disabled &&
-                       binding.control.kind == input.control.kind &&
-                       binding.feedback->channel == input.control.channel &&
-                       binding.feedback->number == input.control.number;
+                       binding.feedback->control() == input.control;
             };
             if (overlaps(m, other) || overlaps(other, m))
                 return "Feedback output overlaps another routed MIDI input";
@@ -116,15 +132,19 @@ std::string serialize_executor_preferences(const ExecutorPreferences &preference
             throw std::invalid_argument("Invalid MIDI port name");
     std::ostringstream out;
     out.imbue(std::locale::classic());
-    out << "2 " << std::quoted(preferences.input) << ' ' << std::quoted(preferences.output);
+    out << "3 " << std::quoted(preferences.input) << ' ' << std::quoted(preferences.output);
     for (const auto &m : preferences.mappings) {
         out << ' ' << static_cast<unsigned>(m.control.kind) << ' ' << m.control.channel << ' '
             << m.control.number << ' ' << static_cast<unsigned>(m.mode) << ' ' << m.target.pool
             << ' ' << m.target.page << ' ' << m.target.executor << ' ' << m.invert << ' '
             << m.minimum << ' ' << m.maximum << ' ' << m.sensitivity << ' ' << bool(m.feedback);
-        if (m.feedback)
+        if (m.feedback) {
             out << ' ' << m.feedback->channel << ' ' << m.feedback->number << ' ' << m.feedback->off
-                << ' ' << m.feedback->on;
+                << ' ' << m.feedback->on << ' ' << static_cast<unsigned>(m.feedback->kind) << ' '
+                << bool(m.feedback->touch);
+            if (const auto &touch = m.feedback->touch)
+                out << ' ' << touch->channel << ' ' << touch->number;
+        }
     }
     return out.str();
 }
@@ -135,9 +155,9 @@ ExecutorPreferences parse_executor_preferences(std::string_view text) {
     input.imbue(std::locale::classic());
     unsigned version = 0;
     ExecutorPreferences prefs;
-    if (!(input >> version >> std::quoted(prefs.input)) || (version != 1 && version != 2))
+    if (!(input >> version >> std::quoted(prefs.input)) || version < 1 || version > 3)
         throw std::invalid_argument("Invalid executor preferences version");
-    if (version == 2 && !(input >> std::quoted(prefs.output)))
+    if (version >= 2 && !(input >> std::quoted(prefs.output)))
         throw std::invalid_argument("Missing MIDI output preference");
     while (input >> std::ws && input.peek() != std::char_traits<char>::eof()) {
         ExecutorMapping m;
@@ -145,11 +165,12 @@ ExecutorPreferences parse_executor_preferences(std::string_view text) {
         if (!(input >> kind >> m.control.channel >> m.control.number >> mode >> m.target.pool >>
               m.target.page >> m.target.executor >> m.invert >> m.minimum >> m.maximum >>
               m.sensitivity) ||
-            prefs.mappings.size() == kMaxExecutorMappings || kind > 1 || mode >= names.size())
+            prefs.mappings.size() == kMaxExecutorMappings || kind > (version == 3 ? 2u : 1u) ||
+            mode >= names.size())
             throw std::invalid_argument("Invalid executor assignment record");
         m.control.kind = static_cast<MidiKind>(kind);
         m.mode = static_cast<ExecutorMode>(mode);
-        if (version == 2) {
+        if (version >= 2) {
             bool feedback = false;
             if (!(input >> feedback))
                 throw std::invalid_argument("Missing MIDI feedback flag");
@@ -157,6 +178,20 @@ ExecutorPreferences parse_executor_preferences(std::string_view text) {
                 FeedbackOutput binding;
                 if (!(input >> binding.channel >> binding.number >> binding.off >> binding.on))
                     throw std::invalid_argument("Invalid MIDI feedback record");
+                binding.kind = is_motor_mode(m.mode) ? MidiKind::Cc : MidiKind::Note;
+                if (version == 3) {
+                    unsigned output_kind = 0;
+                    bool touch = false;
+                    if (!(input >> output_kind >> touch) || output_kind > 2)
+                        throw std::invalid_argument("Invalid MIDI feedback type or touch flag");
+                    binding.kind = static_cast<MidiKind>(output_kind);
+                    if (touch) {
+                        MidiControl sensor{MidiKind::Note};
+                        if (!(input >> sensor.channel >> sensor.number))
+                            throw std::invalid_argument("Invalid MIDI touch sensor record");
+                        binding.touch = sensor;
+                    }
+                }
                 m.feedback = binding;
             }
         }
@@ -218,7 +253,7 @@ void ExecutorRouter::input(const MidiEvent &event, const Send &send) {
     if (state.address.empty())
         return;
     if (mode == ExecutorMode::Fader || mode == ExecutorMode::FaderCommand) {
-        state.pending = std::min(event.value, 127u);
+        state.pending = std::min(event.value, midi_max(event.control.kind));
     } else if (note_mode(mode)) {
         const bool down = event.value != 0;
         if (state.pressed == down)
@@ -253,11 +288,12 @@ void ExecutorRouter::input(const MidiEvent &event, const Send &send) {
 void ExecutorRouter::send_fader(std::size_t index, unsigned raw, const Send &send) {
     const auto &m = mappings_[index];
     auto &state = states_[index];
-    const auto position = m.invert ? 127 - raw : raw;
-    const auto numerator = m.minimum * 127 + position * (m.maximum - m.minimum);
+    const auto maximum = midi_max(m.control.kind);
+    const auto position = m.invert ? maximum - raw : raw;
+    const auto numerator = m.minimum * maximum + position * (m.maximum - m.minimum);
     // Deduplication compares the actual wire value, including rounded command percentages.
     const auto wire_value =
-        m.mode == ExecutorMode::FaderCommand ? (numerator + 63) / 127 : numerator;
+        m.mode == ExecutorMode::FaderCommand ? (numerator + maximum / 2) / maximum : numerator;
     if (state.last == wire_value)
         return;
     auto target = m.target;
@@ -266,7 +302,7 @@ void ExecutorRouter::send_fader(std::size_t index, unsigned raw, const Send &sen
         send({state.address,
               {"FaderMaster Page " + target_number(target) + " At " + std::to_string(wire_value)}});
     else
-        send({state.address, {static_cast<float>(wire_value) / 127.f}});
+        send({state.address, {static_cast<float>(wire_value) / static_cast<float>(maximum)}});
     state.last = wire_value;
 }
 void ExecutorRouter::flush(const Send &send) {

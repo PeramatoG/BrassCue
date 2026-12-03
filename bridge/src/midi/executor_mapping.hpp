@@ -15,9 +15,14 @@ struct ExecutorTarget {
 struct FeedbackOutput {
     unsigned channel = 1, number = 0;
     unsigned off = 0, on = 127; // Explicit device values for a configured Note LED.
+    MidiKind kind = MidiKind::Cc;
+    std::optional<MidiControl> touch; // Note On (nonzero) presses, Note Off or zero releases.
+    MidiControl control() const {
+        return {kind, channel, number};
+    }
     bool operator==(const FeedbackOutput &other) const {
-        return channel == other.channel && number == other.number && off == other.off &&
-               on == other.on;
+        return control() == other.control() && off == other.off && on == other.on &&
+               touch == other.touch;
     }
 };
 struct ExecutorMapping {
@@ -32,6 +37,7 @@ struct ExecutorMapping {
 inline constexpr std::size_t kMaxExecutorMappings = 64;
 bool supports_feedback(ExecutorMode mode);
 bool is_motor_mode(ExecutorMode mode);
+bool supports_executor_mode(MidiKind input, ExecutorMode mode);
 const char *mapping_validation_error(const std::vector<ExecutorMapping> &mappings);
 void validate_mappings(const std::vector<ExecutorMapping> &mappings);
 const char *executor_mode_name(ExecutorMode mode);

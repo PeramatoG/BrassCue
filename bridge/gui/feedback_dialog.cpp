@@ -92,19 +92,22 @@ class Monitor final : public wxDialog {
                     resolved.pool = page->pool;
             }
             rows += wxString::FromUTF8(describe_control(map.control));
-            rows +=
-                wxString::Format(" -> MIDI %u/%u  |  Pool %u Page %u Exec %u", binding.channel,
-                                 binding.number, resolved.pool, resolved.page, resolved.executor);
+            rows += " -> " + wxString::FromUTF8(describe_control(binding.control()));
+            rows += wxString::Format("  |  Pool %u Page %u Exec %u", resolved.pool, resolved.page,
+                                     resolved.executor);
             const auto *state = page ? feedback.find(map.target, now) : nullptr;
             if (state && state->assignment == AssignmentState::Empty)
                 rows += " | Empty executor";
-            if (map.control.kind == MidiKind::Cc) {
+            if (is_motor_mode(map.mode)) {
                 if (state && state->master)
                     rows += wxString::Format(" | MA3 %.1f%%", double(*state->master));
                 else
                     rows += " | MA3 level unknown";
                 if (const auto value = motors.last_motor(map.control))
                     rows += wxString::Format(" | Motor %u", *value);
+                if (binding.touch)
+                    rows +=
+                        " | " + wxString::FromUTF8(describe_touch(motors.touch_state(map.control)));
             } else {
                 rows += state && state->assignment == AssignmentState::Empty ? " | LED off"
                         : !state || !state->playback                         ? " | LED unknown"

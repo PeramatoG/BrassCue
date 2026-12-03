@@ -27,7 +27,7 @@ struct FakeMidi : MidiDevice {
         return input;
     }
     bool present() const override {
-        return input;
+        return input && !input_lost;
     }
     void open_output(const std::string &) override {
         output = true;
@@ -39,7 +39,7 @@ struct FakeMidi : MidiDevice {
         return output;
     }
     bool output_present() const override {
-        return output;
+        return output && !output_lost;
     }
     MidiBatch drain(bool discard) override {
         auto result = std::exchange(batch, {});
@@ -51,6 +51,7 @@ struct FakeMidi : MidiDevice {
         sent.push_back(packet);
     }
     bool input = false, output = false, fail = false;
+    bool input_lost = false, output_lost = false;
     MidiBatch batch;
     std::vector<MotorFeedback::Packet> sent;
 };
@@ -83,17 +84,26 @@ void select(wxListBox &list, int row) {
     event.SetInt(row);
     list.ProcessWindowEvent(event);
 }
+void choose(wxChoice &choice, int row) {
+    choice.SetSelection(row);
+    wxCommandEvent event(wxEVT_CHOICE, choice.GetId());
+    event.SetEventObject(&choice);
+    event.SetInt(row);
+    choice.ProcessWindowEvent(event);
+}
 template <class Edit> void edit(wxWindow *parent, const wxString &title, Edit action) {
     wxTheApp->CallAfter([&] { action(modal(title)); });
     click(button(parent, "Feedback binding..."));
 }
-void enabled(wxDialog *dialog, bool check) {
-    auto *value = wxDynamicCast(
-        wxWindow::FindWindowByLabel("Enable this verified MIDI output", dialog), wxCheckBox);
+void checked(wxDialog *dialog, const char *label, bool check) {
+    auto *value = wxDynamicCast(wxWindow::FindWindowByLabel(label, dialog), wxCheckBox);
     CHECK(value);
     value->SetValue(check);
     wxCommandEvent event(wxEVT_CHECKBOX, value->GetId());
     value->ProcessWindowEvent(event);
+}
+void enabled(wxDialog *dialog, bool check) {
+    checked(dialog, "Enable this verified MIDI output", check);
 }
 void number(wxWindow *dialog, const char *name, int value) {
     auto *spin = wxDynamicCast(wxWindow::FindWindowByName(name, dialog), wxSpinCtrl);
@@ -131,6 +141,147 @@ class FeedbackTestApp final : public wxApp {
     }
 
   private:
+    void PitchWorkflow(wxWindow *frame) {
+        const MidiControl bend{MidiKind::PitchBend, 2, 0}, touch{MidiKind::Note, 1, 104};
+        auto fake = std::make_unique<FakeMidi>();
+        auto &device = *fake;
+        SurfaceRuntime surface(std::move(fake));
+        surface.configure({{motor, ExecutorMode::Fader, {1, 1, 201}}});
+        surface.connect("Input");
+        surface.connect_output("Output");
+        const auto maps = [&]() -> const auto & { return surface.ma3().router().mappings(); };
+        CallAfter([&] {
+            auto *window = modal("MIDI executor control");
+            auto *kind = wxDynamicCast(window->FindWindowByName("midi-input-kind"), wxChoice);
+            auto *number_field =
+                wxDynamicCast(window->FindWindowByName("midi-input-number"), wxSpinCtrl);
+            auto *actions =
+                wxDynamicCast(window->FindWindowByName("midi-executor-action"), wxChoice);
+            CHECK(kind && number_field && actions);
+            click(button(window, "Learn fader"));
+            device.batch.events = {{touch, 127, {}}, {bend, 8193, {}}};
+            surface.tick(feedback_clock());
+            wait_for_presentation();
+            CHECK(kind->GetStringSelection() == "Pitch Bend" && !number_field->IsEnabled());
+            CHECK(actions->GetCount() == 3 && actions->SetStringSelection("Fader OSC"));
+            click(button(window, "Apply assignment"));
+            CHECK(maps().size() == 2 && maps()[1].control == bend && !maps()[1].feedback);
+
+            CallAfter([&] {
+                auto *preset = modal("MIDI device presets");
+                auto *devices =
+                    wxDynamicCast(preset->FindWindowByName("midi-preset-device"), wxChoice);
+                auto *controls =
+                    wxDynamicCast(preset->FindWindowByName("midi-preset-control"), wxChoice);
+                auto *ok = preset->FindWindow(wxID_OK);
+                CHECK(devices && controls && ok);
+                choose(*devices, 1);
+                CHECK(!ok->IsEnabled()); // User Define Fader 1 is already mapped to CC40.
+                choose(*devices, 0);
+                choose(*controls, 1);
+                CHECK(!ok->IsEnabled()); // Mackie Fader 2 is already mapped via Learn.
+                choose(*controls, 8);
+                CHECK(ok->IsEnabled());
+                click(ok);
+            });
+            click(button(window, "Device presets..."));
+            CHECK(maps().size() == 2 && actions->SetStringSelection("Fader OSC"));
+            click(button(window, "Apply assignment"));
+            CHECK(maps().size() == 3 &&
+                  maps()[2].control == MidiControl{MidiKind::PitchBend, 9, 0} &&
+                  !maps()[2].feedback);
+
+            wxListBox *list = nullptr;
+            for (auto *child : window->GetChildren())
+                if (auto *candidate = wxDynamicCast(child, wxListBox))
+                    list = candidate;
+            CHECK(list);
+            select(*list, 0);
+            edit(window, "MIDI motor binding", [&](wxDialog *dialog) {
+                enabled(dialog, true);
+                auto *protocol =
+                    wxDynamicCast(dialog->FindWindowByName("feedback-protocol"), wxChoice);
+                CHECK(protocol && protocol->GetSelection() == 0);
+                choose(*protocol, 1);
+                CHECK(!dialog->FindWindowByName("feedback-number")->IsEnabled());
+                checked(dialog, "Enable touch protection", true);
+                click(button(dialog, "Learn touch sensor"));
+                device.batch.events = {{bend, 1, {}}, {touch, 127, {}}};
+                surface.tick(feedback_clock());
+                wait_for_presentation();
+                CHECK(
+                    wxDynamicCast(dialog->FindWindowByName("touch-note"), wxSpinCtrl)->GetValue() ==
+                    104);
+                click(dialog->FindWindow(wxID_OK));
+            });
+            CHECK(maps()[0].feedback && maps()[0].feedback->kind == MidiKind::PitchBend &&
+                  maps()[0].feedback->touch == touch);
+            edit(window, "MIDI motor binding", [&](wxDialog *dialog) {
+                auto *protocol =
+                    wxDynamicCast(dialog->FindWindowByName("feedback-protocol"), wxChoice);
+                choose(*protocol, 0);
+                CHECK(dialog->FindWindowByName("feedback-number")->IsEnabled());
+                checked(dialog, "Enable touch protection", false);
+                click(dialog->FindWindow(wxID_CANCEL));
+            });
+            CHECK(maps()[0].feedback->kind == MidiKind::PitchBend &&
+                  maps()[0].feedback->touch == touch);
+            CHECK(device.sent.empty() && !surface.ma3().osc().sending());
+            click(button(window, "Close"));
+        });
+        ShowMidiExecutorControl(frame, surface);
+
+        CallAfter([&] {
+            auto *diagnostic = modal("MIDI motor diagnostics");
+            auto *position =
+                wxDynamicCast(diagnostic->FindWindowByName("diagnostic-position"), wxSpinCtrl);
+            auto *status =
+                wxDynamicCast(diagnostic->FindWindowByName("diagnostic-status"), wxStaticText);
+            auto *send = button(diagnostic, "Send position");
+            CHECK(position && position->GetMax() == 16383 && position->GetValue() == 8192);
+            click(button(diagnostic, "Arm diagnostic"));
+            CHECK(!send->IsEnabled() && status->GetLabel().Contains("Awaiting touch release"));
+            device.batch.events = {{touch, 127, {}}};
+            surface.tick(feedback_clock());
+            wait_for_presentation();
+            CHECK(!send->IsEnabled() && status->GetLabel().Contains("Fader touched"));
+            device.batch.events = {{touch, 0, {}}};
+            surface.tick(feedback_clock());
+            wait_for_presentation();
+            wait_for_presentation();
+            CHECK(send->IsEnabled());
+            for (const auto &preset : std::vector<std::pair<const char *, int>>{
+                     {"0%", 0}, {"25%", 4096}, {"75%", 12287}, {"100%", 16383}, {"50%", 8192}}) {
+                click(button(diagnostic, preset.first));
+                CHECK(position->GetValue() == preset.second && device.sent.empty());
+            }
+            click(send);
+            CHECK(device.sent == std::vector<MotorFeedback::Packet>{{0xe0, 0, 64}});
+            CHECK(status->GetLabel().Contains("E0 00 40"));
+            device.batch.events = {{motor, 64, {}}};
+            surface.tick(feedback_clock());
+            wait_for_presentation();
+            CHECK(status->GetLabel().Contains("MIDI input observed: 64"));
+            click(button(diagnostic, "Close"));
+        });
+        ShowMotorDiagnostics(frame, surface);
+        CHECK(!surface.motor_diagnostic_active() && device.sent.size() == 1 &&
+              !surface.ma3().router().active() && !surface.ma3().osc().sending());
+        const auto now = feedback_clock() + 1000;
+        CHECK(!surface.arm_motor_diagnostic(motor, now));
+        device.output_lost = true;
+        surface.tick(now + 1000);
+        CHECK(!surface.motor_diagnostic_active() && !surface.output_connected());
+        device.output_lost = false;
+        surface.connect_output("Output");
+        CHECK(!surface.arm_motor_diagnostic(motor, now + 1100));
+        device.input_lost = true;
+        surface.tick(now + 1200);
+        CHECK(!surface.motor_diagnostic_active() && !surface.connected() &&
+              surface.motor_feedback().touch_state(motor) == TouchState::Unknown &&
+              device.sent.size() == 1);
+    }
+
     void Run() {
         auto *frame = new wxFrame(nullptr, wxID_ANY, "Feedback tests");
         frame->Show();
@@ -246,7 +397,7 @@ class FeedbackTestApp final : public wxApp {
             click(button(diagnostic, "Arm diagnostic"));
             CHECK(surface.motor_diagnostic_active() && !ma3.router().active() &&
                   device.sent.empty());
-            click(button(diagnostic, "127"));
+            click(button(diagnostic, "100%"));
             CHECK(device.sent.empty());
             click(button(diagnostic, "Send position"));
             CHECK(device.sent == std::vector<MotorFeedback::Packet>{{0xB0, 44, 127}});
@@ -279,6 +430,7 @@ class FeedbackTestApp final : public wxApp {
         surface.disconnect();
         CHECK(!surface.motor_diagnostic_active() && !surface.output_connected());
         CHECK(device.sent.size() == 1 && !peer.receive() && !ma3.router().active());
+        PitchWorkflow(frame);
         frame->Destroy();
     }
 };

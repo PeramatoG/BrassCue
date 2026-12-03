@@ -54,7 +54,14 @@ bool wire(Ma3Feedback &feedback, const OscMessage &packet, std::uint64_t clock) 
 }
 const std::vector<ExecutorMapping> mappings{
     {fader, ExecutorMode::Fader, {1, 0, 201}, false, 0, 100, 2, FeedbackOutput{1, 40}},
-    {key, ExecutorMode::Key, {1, 1, 201}, false, 0, 100, 2, FeedbackOutput{1, 32, 0, 100}},
+    {key,
+     ExecutorMode::Key,
+     {1, 1, 201},
+     false,
+     0,
+     100,
+     2,
+     FeedbackOutput{1, 32, 0, 100, MidiKind::Note}},
 };
 
 void protocol() {
@@ -154,6 +161,90 @@ void motor() {
     runtime.arm(true, false, feedback, 1950);
     runtime.tick(feedback, 3451, sink);
     CHECK(!runtime.active());
+}
+
+void mixed_resolution() {
+    const MidiControl bend{MidiKind::PitchBend, 9, 0};
+    MotorFeedback runtime;
+    Ma3Feedback feedback;
+    auto map = mappings.front();
+    map.feedback = FeedbackOutput{9, 0, 0, 127, MidiKind::PitchBend};
+    runtime.configure({map});
+    std::vector<Packet> sent;
+    const auto sink = [&](const Packet &bytes) { sent.push_back(bytes); };
+    CHECK(!runtime.input({fader, 5, {}}, 100));
+    CHECK(wire(feedback, row("snapshot", 1, 1, 201, 50), 700));
+    runtime.arm(true, false, feedback, 700);
+    runtime.tick(feedback, 700, sink);
+    CHECK(sent == std::vector<Packet>{{0xe8, 0, 64}});
+    CHECK(runtime.input({bend, 8192, {}}, 715));
+    CHECK(runtime.observation(fader)->value == 5);
+    CHECK(runtime.input({fader, 40, {}}, 720));
+    CHECK(runtime.input({fader, 65, {}}, 740));
+    CHECK(!runtime.input({fader, 30, {}}, 760));
+    CHECK(runtime.observation(fader)->value == 30);
+    runtime.disarm();
+
+    map.control = bend;
+    map.feedback = FeedbackOutput{1, 40};
+    runtime.configure({map});
+    CHECK(!runtime.input({bend, 16000, {}}, 1100));
+    const auto packet = runtime.send_diagnostic(bend, 64, 1700, sink);
+    CHECK(packet == Packet{0xb0, 40, 64});
+    CHECK(runtime.input({fader, 64, {}}, 1701));
+    CHECK(runtime.input({bend, 12288, {}}, 1710));
+    CHECK(runtime.input({bend, 8192, {}}, 1720));
+    CHECK(!runtime.input({bend, 5000, {}}, 2060)); // Outside the command echo window.
+    rejects([&] { runtime.send_diagnostic(bend, 128, 2700, sink); });
+    CHECK(!runtime.diagnostic_block(bend, 2700));
+}
+
+void touch_protection() {
+    const MidiControl bend{MidiKind::PitchBend, 1, 0}, touch{MidiKind::Note, 1, 104};
+    auto map = mappings.front();
+    map.control = bend;
+    map.feedback = FeedbackOutput{1, 0, 0, 127, MidiKind::PitchBend, touch};
+    MotorFeedback runtime;
+    Ma3Feedback feedback;
+    runtime.configure({map});
+    std::vector<Packet> sent;
+    const auto sink = [&](const Packet &bytes) { sent.push_back(bytes); };
+    CHECK(runtime.touch_state(bend) == TouchState::Unknown);
+    CHECK(runtime.diagnostic_block(bend, 100));
+    CHECK(wire(feedback, row("snapshot", 1, 1, 201, 100), 100));
+    runtime.arm(true, false, feedback, 100);
+    runtime.tick(feedback, 100, sink);
+    CHECK(sent.empty());
+    CHECK(runtime.input({touch, 127, {}}, 110));
+    CHECK(!runtime.input({bend, 8192, {}}, 120));
+    CHECK(wire(feedback, row("delta", 2, 1, 201, 50), 150));
+    runtime.tick(feedback, 150, sink);
+    CHECK(sent.empty());
+    CHECK(wire(feedback, row("snapshot", 3, 2, 201, 25), 700));
+    runtime.tick(feedback, 700, sink);
+    CHECK(sent.empty() && runtime.touch_state(bend) == TouchState::Touched);
+    CHECK(runtime.input({touch, 0, {}}, 800));
+    CHECK(wire(feedback, frame("alive", 3, 2), 1370));
+    runtime.tick(feedback, 1370, sink);
+    CHECK(sent.empty()); // An alive packet does not refresh the target row.
+    CHECK(wire(feedback, row("delta", 4, 2, 201, 75), 1380));
+    runtime.tick(feedback, 1380, sink);
+    CHECK(sent == std::vector<Packet>{{0xe0, 0x7f, 0x5f}});
+    CHECK(runtime.input({touch, 1, {}}, 1390));
+    CHECK(!runtime.input({bend, 12287, {}}, 1391)); // A matching target is deliberate during touch.
+    CHECK(wire(feedback, row("delta", 5, 2, 201, 15), 1400));
+    runtime.tick(feedback, 1970, sink);
+    CHECK(sent.size() == 1); // A lost release never times out into movement.
+    runtime.disarm();
+    CHECK(runtime.diagnostic_block(bend, 2200));
+    CHECK(runtime.input({touch, 0, {}}, 2210));
+    CHECK(runtime.diagnostic_block(bend, 2500));
+    CHECK(!runtime.diagnostic_block(bend, 2760)); // Diagnostics only require local input.
+    CHECK(runtime.send_diagnostic(bend, 16383, 2760, sink) == Packet{0xe0, 127, 127});
+    runtime.forget_input();
+    CHECK(runtime.touch_state(bend) == TouchState::Unknown && runtime.diagnostic_block(bend, 3500));
+    runtime.tick(feedback, 3500, sink);
+    CHECK(!runtime.active() && sent.size() == 2);
 }
 
 void configuration() {
@@ -265,6 +356,8 @@ void no_winmm_sysex() {
 int main() {
     protocol();
     motor();
+    mixed_resolution();
+    touch_protection();
     configuration();
     loopback();
     no_winmm_sysex();

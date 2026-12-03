@@ -1,4 +1,4 @@
-// BrassCue - GPL-3.0. Application-side Platform M+ lifecycle and MIDI Learn.
+// BrassCue - GPL-3.0. Application-side MIDI lifecycle and learning.
 #pragma once
 #include "ma3_runtime.hpp"
 #include "midi_device.hpp"
@@ -15,7 +15,7 @@ class SurfaceRuntime {
     void disconnect() noexcept;
     void stop() noexcept;
     void arm();
-    void learn();
+    void learn(MidiLearn filter = MidiLearn::Any);
     void tick(std::uint64_t now);
     void configure(std::vector<ExecutorMapping> mappings);
     void connect_output(std::string name);
@@ -61,7 +61,8 @@ class SurfaceRuntime {
     std::string log() const;
 
   private:
-    void event(const MidiEvent &event, std::uint64_t now);
+    void event(const MidiEvent &event, std::uint64_t now, bool route = true);
+    bool drain_motion(std::uint64_t now);
     Ma3Runtime ma3_;
     std::unique_ptr<MidiDevice> device_;
     struct Diagnostic {
