@@ -161,11 +161,14 @@ class MainFrame final : public wxFrame {
         auto *tools = new wxMenu;
         const auto osc = tools->Append(wxID_ANY, "OSC diagnostics...");
         const auto midi = tools->Append(wxID_ANY, "MIDI executor control...");
+        const auto disarm = tools->Append(wxID_ANY, "Disarm MIDI feedback");
         bar->Append(tools, "&Tools");
         Bind(wxEVT_MENU, [this](wxCommandEvent &) { ShowOscDiagnostics(this, surface_.ma3()); },
              osc->GetId());
         Bind(wxEVT_MENU, [this](wxCommandEvent &) { ShowMidiExecutorControl(this, surface_); },
              midi->GetId());
+        Bind(wxEVT_MENU, [this](wxCommandEvent &) { surface_.disarm_feedback(); },
+             disarm->GetId());
         SetMenuBar(bar);
         Bind(
             wxEVT_MENU,

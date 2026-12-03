@@ -7,7 +7,8 @@ if(WIN32)
 endif()
 
 add_library(brasscue-executor
-  src/midi/midi_event.cpp src/midi/executor_mapping.cpp src/midi/ma3_runtime.cpp)
+  src/midi/midi_event.cpp src/midi/executor_mapping.cpp src/midi/ma3_runtime.cpp
+  src/midi/ma3_feedback.cpp src/midi/motor_feedback.cpp src/midi/surface_presets.cpp)
 target_link_libraries(brasscue-executor PUBLIC brasscue-osc)
 
 add_library(brasscue-presentation gui/presentation/view_snapshot.cpp gui/presentation/web_protocol.cpp)
@@ -19,6 +20,15 @@ if(WIN32)
 endif()
 find_package(Threads REQUIRED)
 if(BUILD_TESTING)
+  find_program(BRASSCUE_LUA_EXECUTABLE NAMES lua5.4 lua54 lua5.3 lua53 lua)
+  if(BRASSCUE_LUA_EXECUTABLE)
+    add_test(NAME brasscue-feedback-lua COMMAND ${BRASSCUE_LUA_EXECUTABLE}
+      "${PROJECT_SOURCE_DIR}/tests/ma3_feedback_test.lua"
+      "${PROJECT_SOURCE_DIR}/plugins/grandma3/BrassCueFeedback.lua")
+  endif()
+  add_executable(brasscue-feedback-test tests/ma3_feedback_test.cpp)
+  target_link_libraries(brasscue-feedback-test PRIVATE brasscue-executor Threads::Threads)
+  add_test(NAME brasscue-feedback COMMAND brasscue-feedback-test)
   add_executable(brasscue-executor-test tests/executor_test.cpp)
   target_link_libraries(brasscue-executor-test PRIVATE brasscue-executor Threads::Threads)
   add_test(NAME brasscue-executor COMMAND brasscue-executor-test)
@@ -84,7 +94,9 @@ if(BRASSCUE_BUILD_GUI)
     gui/widgets.cpp gui/console_fader.cpp gui/profile_editor.cpp gui/profile_files.cpp
     gui/assignment_table.cpp gui/button_editor.cpp gui/dark_theme.cpp
     gui/quick_patch.cpp gui/profile_commit.cpp gui/encoder_group_routes.cpp
-    gui/network_panel.cpp gui/osc_dialog.cpp gui/midi_dialog.cpp gui/native_panel.cpp gui/panel_host.cpp ${brasscue_web_source})
+    gui/network_panel.cpp gui/osc_dialog.cpp gui/midi_dialog.cpp gui/midi_preset_dialog.cpp
+    gui/feedback_dialog.cpp gui/feedback_binding.cpp gui/motor_diagnostics.cpp
+    gui/native_panel.cpp gui/panel_host.cpp ${brasscue_web_source})
   target_compile_features(brasscue-gui-support PUBLIC cxx_std_17)
   target_compile_definitions(brasscue-gui-support PUBLIC NOMINMAX BRASSCUE_ENABLE_WEB_PANEL=$<BOOL:${BRASSCUE_ENABLE_WEB_PANEL}>)
   target_link_libraries(brasscue-gui-support PUBLIC brasscue-profile brasscue-network brasscue-presentation brasscue-recovery PRIVATE brasscue-midi)
@@ -189,6 +201,9 @@ if(BRASSCUE_BUILD_GUI AND BUILD_TESTING)
   add_executable(brasscue-gui-editor-test WIN32 tests/gui_editor_test.cpp)
   target_link_libraries(brasscue-gui-editor-test PRIVATE brasscue-gui-support)
   brasscue_add_gui_test(brasscue-gui-editor brasscue-gui-editor-test 30)
+  add_executable(brasscue-gui-feedback-test WIN32 tests/gui_feedback_test.cpp)
+  target_link_libraries(brasscue-gui-feedback-test PRIVATE brasscue-gui-support brasscue-midi)
+  brasscue_add_gui_test(brasscue-gui-feedback brasscue-gui-feedback-test 45)
   add_executable(brasscue-gui-osc-test WIN32 tests/gui_osc_test.cpp)
   target_link_libraries(brasscue-gui-osc-test PRIVATE brasscue-gui-support brasscue-midi)
   brasscue_add_gui_test(brasscue-gui-osc brasscue-gui-osc-test 30)

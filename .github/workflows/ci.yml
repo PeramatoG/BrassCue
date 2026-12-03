@@ -96,7 +96,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libwxgtk3.2-dev libasound2-dev xvfb
+      - run: sudo apt-get update && sudo apt-get install -y libwxgtk3.2-dev libasound2-dev lua5.4 xvfb
       - run: cmake -S . -B build -DBRASSCUE_BUILD_GUI=ON -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Debug
       - run: cmake --build build --parallel 4
       - run: xvfb-run -a ctest --test-dir build --output-on-failure --no-tests=error
