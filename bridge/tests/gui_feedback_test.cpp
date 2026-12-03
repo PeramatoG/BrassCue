@@ -66,6 +66,8 @@ wxDialog *modal(const wxString &title) {
 }
 wxButton *button(wxWindow *window, const wxString &label) {
     auto *result = wxDynamicCast(wxWindow::FindWindowByLabel(label, window), wxButton);
+    if (!result)
+        std::cerr << "Missing button: " << label << '\n';
     CHECK(result);
     return result;
 }
@@ -105,6 +107,15 @@ bool reject(const std::function<void()> &action) {
         return true;
     }
     return false;
+}
+
+void wait_for_presentation() {
+    wxEventLoop loop;
+    wxEvtHandler handler;
+    wxTimer timer(&handler);
+    handler.Bind(wxEVT_TIMER, [&](wxTimerEvent &) { loop.Exit(); }, timer.GetId());
+    CHECK(timer.StartOnce(350));
+    loop.Run();
 }
 
 class FeedbackTestApp final : public wxApp {
@@ -153,22 +164,22 @@ class FeedbackTestApp final : public wxApp {
             select(*list, 0);
             CHECK(binding->IsEnabled());
 
+            auto *connect = button(window, "Connect MIDI");
             edit(window, "MIDI motor binding", [&](wxDialog *dialog) {
                 enabled(dialog, true);
                 number(dialog, "feedback-number", 43);
                 // The runtime remains callable while the parent presentation timer is paused.
                 surface.connect("Input");
-                wxMilliSleep(160);
-                wxEventLoopBase::GetActive()->YieldFor(wxEVT_CATEGORY_TIMER);
-                CHECK(button(window, "Connect MIDI"));
+                wait_for_presentation();
+                CHECK(connect->GetLabel() == "Connect MIDI");
                 click(dialog->FindWindow(wxID_CANCEL));
             });
             CHECK(!maps()[0].feedback && device.input);
-            CHECK(button(window, "Disconnect MIDI"));
+            wait_for_presentation();
+            CHECK(connect->GetLabel() == "Disconnect MIDI");
             surface.disconnect();
-            wxMilliSleep(260);
-            wxEventLoopBase::GetActive()->YieldFor(wxEVT_CATEGORY_TIMER);
-            CHECK(button(window, "Connect MIDI"));
+            wait_for_presentation();
+            CHECK(connect->GetLabel() == "Connect MIDI");
 
             for (int i = 0; i < 2; ++i)
                 edit(window, "MIDI motor binding", [&](wxDialog *dialog) {
