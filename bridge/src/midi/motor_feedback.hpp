@@ -6,7 +6,8 @@
 namespace brasscue {
 class MotorFeedback {
   public:
-    using Send = std::function<void(const std::array<unsigned char, 3> &)>;
+    using Packet = std::array<unsigned char, 3>;
+    using Send = std::function<void(const Packet &)>;
     void arm(bool motors, bool leds, const Ma3Feedback &feedback, std::uint64_t now);
     void interrupt(std::string reason);
     void disarm();
@@ -24,6 +25,9 @@ class MotorFeedback {
         return last_motor_time_ && now < *last_motor_time_ + 350;
     }
     bool input(const MidiEvent &event, std::uint64_t now); // true means motor echo
+    const char *diagnostic_block(const MidiControl &control, std::uint64_t now) const;
+    Packet send_diagnostic(const MidiControl &control, unsigned value, std::uint64_t now,
+                           const Send &send);
     void tick(const Ma3Feedback &feedback, std::uint64_t now, const Send &send);
     std::optional<unsigned> last_motor(const MidiControl &control) const;
     const std::string &error() const {
@@ -37,6 +41,7 @@ class MotorFeedback {
         std::uint64_t command_time = 0, inhibit_until = 0, local_time = 0;
         std::string object;
     };
+    Packet send_position(Slot &slot, unsigned value, std::uint64_t now, const Send &send);
     void invalidate_outputs();
     std::vector<Slot> slots_;
     std::uint64_t epoch_ = 0;

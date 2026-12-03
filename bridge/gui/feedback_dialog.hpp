@@ -5,5 +5,7 @@ class wxWindow;
 namespace brasscue {
 class SurfaceRuntime;
 }
-bool EditFeedbackBinding(wxWindow *parent, brasscue::ExecutorMapping &mapping);
+bool EditFeedbackBinding(wxWindow *parent, std::vector<brasscue::ExecutorMapping> &mappings,
+                         std::size_t selected);
+void ShowMotorDiagnostics(wxWindow *parent, brasscue::SurfaceRuntime &runtime);
 void ShowFeedbackMonitor(wxWindow *parent, brasscue::SurfaceRuntime &runtime);

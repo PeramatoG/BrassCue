@@ -17,22 +17,22 @@ struct MidiBatch {
 class MidiDevice {
   public:
     MidiDevice();
-    ~MidiDevice();
-    static MidiPorts ports();
-    void open(const std::string &name);
-    void close() noexcept;
-    bool open() const {
+    virtual ~MidiDevice();
+    virtual MidiPorts ports();
+    virtual void open(const std::string &name);
+    virtual void close() noexcept;
+    virtual bool open() const {
         return bool(connection_);
     }
-    bool present() const;
-    MidiBatch drain(bool discard = false);
-    void open_output(const std::string &name);
-    void close_output() noexcept;
-    bool output_present() const;
-    bool output_open() const {
+    virtual bool present() const;
+    virtual MidiBatch drain(bool discard = false);
+    virtual void open_output(const std::string &name);
+    virtual void close_output() noexcept;
+    virtual bool output_present() const;
+    virtual bool output_open() const {
         return bool(output_);
     }
-    void send(const std::array<unsigned char, 3> &packet);
+    virtual void send(const std::array<unsigned char, 3> &packet);
 
   private:
     struct Connection;

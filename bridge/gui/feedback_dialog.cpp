@@ -2,7 +2,7 @@
 #include "feedback_dialog.hpp"
 #include "../src/midi/surface_runtime.hpp"
 #include "dark_theme.hpp"
-#include <wx/spinctrl.h>
+#include <stdexcept>
 
 namespace {
 using namespace brasscue;
@@ -22,6 +22,7 @@ class Monitor final : public wxDialog {
         Add(buttons, "Arm LEDs",
             [&] { runtime_.arm_feedback(runtime_.motor_feedback().motors(), true); });
         Add(buttons, "Disarm outputs", [&] { runtime_.disarm_feedback(); });
+        Add(buttons, "Motor diagnostics...", [&] { ShowMotorDiagnostics(this, runtime_); });
         Add(buttons, "Resync", [&] { runtime_.resync_feedback(); });
         root->Add(buttons, 0, wxLEFT | wxRIGHT, FromDIP(10));
         rows_ = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, FromDIP(wxSize(560, 210)),
@@ -123,46 +124,6 @@ class Monitor final : public wxDialog {
 };
 } // namespace
 
-bool EditFeedbackBinding(wxWindow *parent, brasscue::ExecutorMapping &mapping) {
-    using namespace brasscue;
-    const bool is_motor =
-        mapping.mode == ExecutorMode::Fader || mapping.mode == ExecutorMode::FaderCommand;
-    if (!is_motor && mapping.mode != ExecutorMode::Key && mapping.mode != ExecutorMode::Go)
-        throw std::invalid_argument("Select a fader or executor button assignment");
-    wxDialog dialog(parent, wxID_ANY, is_motor ? "MIDI motor binding" : "MIDI LED binding");
-    const auto values =
-        mapping.feedback.value_or(FeedbackOutput{mapping.control.channel, mapping.control.number});
-    auto *box = new wxBoxSizer(wxVERTICAL);
-    auto *enabled = new wxCheckBox(&dialog, wxID_ANY, "Enable this verified MIDI output");
-    enabled->SetValue(mapping.feedback.has_value());
-    box->Add(enabled, 0, wxALL, dialog.FromDIP(10));
-    auto *fields = new wxFlexGridSizer(2, dialog.FromDIP(5), dialog.FromDIP(10));
-    const auto field = [&](const char *name, int min, int max, int value) {
-        fields->Add(new wxStaticText(&dialog, wxID_ANY, name), 0, wxALIGN_CENTER_VERTICAL);
-        auto *spin = new wxSpinCtrl(&dialog, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
-                                    wxSP_ARROW_KEYS, min, max, value);
-        fields->Add(spin, 1, wxEXPAND);
-        return spin;
-    };
-    auto *channel = field("MIDI channel", 1, 16, values.channel);
-    auto *number = field(is_motor ? "Motor CC" : "LED note", 0, 127, values.number);
-    auto *off = is_motor ? nullptr : field("Verified off velocity", 0, 127, values.off);
-    auto *on = is_motor ? nullptr : field("Verified active velocity", 1, 127, values.on);
-    box->Add(fields, 0, wxALL, dialog.FromDIP(10));
-    box->Add(dialog.CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL,
-             dialog.FromDIP(10));
-    dialog.SetSizerAndFit(box);
-    ApplyDarkTheme(dialog);
-    if (dialog.ShowModal() != wxID_OK)
-        return false;
-    mapping.feedback = enabled->GetValue()
-                           ? std::optional{FeedbackOutput{unsigned(channel->GetValue()),
-                                                          unsigned(number->GetValue()),
-                                                          off ? unsigned(off->GetValue()) : 0u,
-                                                          on ? unsigned(on->GetValue()) : 127u}}
-                           : std::nullopt;
-    return true;
-}
 void ShowFeedbackMonitor(wxWindow *parent, brasscue::SurfaceRuntime &runtime) {
     Monitor dialog(parent, runtime);
     dialog.ShowModal();

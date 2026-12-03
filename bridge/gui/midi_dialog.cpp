@@ -11,6 +11,23 @@
 namespace {
 using namespace brasscue;
 
+class PausePresentation {
+  public:
+    explicit PausePresentation(wxTimer &timer)
+        : timer_(timer), interval_(timer.IsRunning() ? timer.GetInterval() : 0) {
+        if (interval_)
+            timer_.Stop();
+    }
+    ~PausePresentation() {
+        if (interval_)
+            timer_.Start(interval_);
+    }
+
+  private:
+    wxTimer &timer_;
+    int interval_;
+};
+
 class MidiDialog final : public wxDialog {
   public:
     MidiDialog(wxWindow *parent, SurfaceRuntime &runtime)
@@ -51,7 +68,9 @@ class MidiDialog final : public wxDialog {
         list_ = new wxListBox(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(325, 200)));
         list->Add(list_, 1, wxEXPAND);
         list_->Bind(wxEVT_LISTBOX, [this](wxCommandEvent &) {
-            LoadAssignment(Mappings().at(static_cast<std::size_t>(list_->GetSelection())));
+            if (const auto index = SelectedIndex())
+                LoadAssignment(Mappings()[*index]);
+            UpdateBindingButton();
         });
         body->Add(list, 1, wxEXPAND | wxRIGHT, FromDIP(12));
 
@@ -94,16 +113,7 @@ class MidiDialog final : public wxDialog {
         AddButton(editing, "Save preferences", [this] { Save(); });
         root->Add(editing, 0, wxEXPAND | wxALL, FromDIP(10));
         auto *feedback = new wxBoxSizer(wxHORIZONTAL);
-        AddButton(feedback, "Feedback binding...", [this] {
-            const int selected = list_->GetSelection();
-            if (selected == wxNOT_FOUND)
-                throw std::logic_error("Select an executor assignment first");
-            auto maps = Mappings();
-            if (EditFeedbackBinding(this, maps.at(static_cast<unsigned>(selected)))) {
-                runtime_.configure(std::move(maps));
-                Populate(selected);
-            }
-        });
+        binding_ = AddButton(feedback, "Feedback binding...", [this] { BindFeedback(); });
         AddButton(feedback, "Feedback monitor...", [this] { ShowFeedbackMonitor(this, runtime_); });
         root->Add(feedback, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
 
@@ -127,7 +137,13 @@ class MidiDialog final : public wxDialog {
         Tick();
         Fit();
         SetMinSize(GetSize());
-        Bind(wxEVT_TIMER, [this](wxTimerEvent &) { Tick(); }, timer_.GetId());
+        Bind(
+            wxEVT_TIMER,
+            [this](wxTimerEvent &) {
+                if (timer_.IsRunning())
+                    Tick();
+            },
+            timer_.GetId());
         timer_.Start(125);
     }
     ~MidiDialog() override {
@@ -204,7 +220,7 @@ class MidiDialog final : public wxDialog {
         const auto selected = runtime_.connected() ? runtime_.device() : SelectedInput();
         const auto selected_output =
             runtime_.output_connected() ? runtime_.output_device() : SelectedOutput();
-        auto ports = MidiDevice::ports();
+        auto ports = runtime_.ports();
         inputs_ = std::move(ports.inputs);
         outputs_ = std::move(ports.outputs);
         input_->Clear();
@@ -249,6 +265,47 @@ class MidiDialog final : public wxDialog {
         sensitivity_->SetValue(entry.sensitivity);
         invert_->SetValue(entry.invert);
     }
+    std::optional<std::size_t> SelectedIndex() const {
+        const auto selected = list_->GetSelection();
+        if (selected < 0 || static_cast<std::size_t>(selected) >= Mappings().size() ||
+            static_cast<unsigned>(selected) >= list_->GetCount())
+            return std::nullopt;
+        return static_cast<std::size_t>(selected);
+    }
+    bool CanEditFeedback() const {
+        const auto index = SelectedIndex();
+        if (!index)
+            return false;
+        const auto &map = Mappings()[*index];
+        return supports_feedback(map.mode) &&
+               (!is_motor_mode(map.mode) || map.minimum < map.maximum);
+    }
+    void UpdateBindingButton() {
+        binding_->Enable(CanEditFeedback());
+        remove_->Enable(SelectedIndex().has_value());
+    }
+    void BindFeedback() {
+        if (!CanEditFeedback()) {
+            notice_ = "Select a supported fader or button assignment";
+            return;
+        }
+        const auto selected = *SelectedIndex();
+        const auto original = Mappings();
+        auto maps = original;
+        PausePresentation paused(timer_);
+        wxLogDebug("Feedback binding: selected assignment %zu", selected);
+        if (!EditFeedbackBinding(this, maps, selected) ||
+            maps[selected].feedback == original[selected].feedback)
+            return;
+        if (SelectedIndex() != selected || serialize_executor_preferences({"", Mappings(), ""}) !=
+                                               serialize_executor_preferences({"", original, ""})) {
+            notice_ = "Assignments changed during editing. Reopen the binding editor";
+            return;
+        }
+        wxLogDebug("Feedback binding: committing assignment %zu", selected);
+        runtime_.configure(std::move(maps));
+        Populate(static_cast<int>(selected));
+    }
     void Populate(int selected = wxNOT_FOUND) {
         list_->Clear();
         for (const auto &entry : Mappings())
@@ -270,7 +327,7 @@ class MidiDialog final : public wxDialog {
                               unsigned(sensitivity_->GetValue())};
         auto assignments = Mappings();
         auto selected = list_->GetSelection();
-        if (selected == wxNOT_FOUND) {
+        if (!SelectedIndex()) {
             selected = static_cast<int>(assignments.size());
             assignments.push_back(entry);
         } else {
@@ -283,11 +340,11 @@ class MidiDialog final : public wxDialog {
         Populate(selected);
     }
     void Remove() {
-        const int selected = list_->GetSelection();
-        if (selected == wxNOT_FOUND)
+        const auto selected = SelectedIndex();
+        if (!selected)
             return;
         auto assignments = Mappings();
-        assignments.erase(assignments.begin() + selected);
+        assignments.erase(assignments.begin() + *selected);
         runtime_.configure(std::move(assignments));
         Populate();
         LoadAssignment({});
@@ -312,7 +369,7 @@ class MidiDialog final : public wxDialog {
                  runtime_.output_connected() ? "Disconnect MIDI output" : "Connect MIDI output");
         learn_->Enable(connected);
         arm_->Enable(connected && osc);
-        remove_->Enable(list_->GetSelection() != wxNOT_FOUND);
+        UpdateBindingButton();
         auto status = (connected ? "MIDI: " + runtime_.device() : "MIDI disconnected") +
                       std::string(osc ? " | OSC listening / sending" : " | OSC disabled") +
                       (armed ? " | Executor control armed" : " | Executor control inactive");
@@ -348,7 +405,7 @@ class MidiDialog final : public wxDialog {
     wxListBox *list_;
     wxTextCtrl *log_;
     wxStaticText *status_;
-    wxButton *connect_, *output_connect_, *arm_, *learn_, *remove_;
+    wxButton *connect_, *output_connect_, *arm_, *learn_, *remove_, *binding_;
 };
 } // namespace
 

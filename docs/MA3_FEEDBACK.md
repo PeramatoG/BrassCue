@@ -132,3 +132,28 @@ page resolution and delta publishing. The implementation uses original code.
 [EvoFaderWing](https://github.com/stagehandshawn/EvoFaderWing) ·
 [open-gma3-deck](https://github.com/Hano009/open-gma3-deck) ·
 [pam-osc](https://github.com/xxpasixx/pam-osc)
+
+## Test one motor without grandMA3
+
+In **MIDI executor control**, connect the input and output and select a fader
+assignment. **Feedback binding…** opens the editor for supported fader and button
+assignments. Save a verified motor CC there. In **Feedback monitor… → Motor
+diagnostics…**, select the binding and verify the output device, channel and CC.
+Keep the fader travel clear.
+
+Click **Arm diagnostic**. BrassCue disarms live motor and LED feedback, releases
+any held executor keys and pauses MIDI-to-MA3 routing. The diagnostic expires
+after 30 seconds. Enter a value from 0 to 127, or use 0, 64 or 127 to fill the
+field. Click **Send position** for each separate move. The on-screen hex bytes
+confirm local MIDI transmission. Observe the physical fader to verify movement.
+Physical movement or a recent motor send can temporarily block another send.
+Closing or disarming the diagnostic leaves live feedback disarmed.
+
+If the send control stays disabled, check that both MIDI ports are current,
+the selected binding is enabled, and the fader has settled. A send error
+disarms the diagnostic. Check the output device and iMap before arming again.
+
+If Visual Studio reports a first-chance exception while opening the binding
+editor, note whether the editor still opens and whether Cancel and Save
+complete. In Debug builds, the **Feedback binding** messages identify the last
+application stage. Capture the throwing module and call stack if execution stops.

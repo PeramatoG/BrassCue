@@ -157,17 +157,7 @@ void MotorFeedback::tick(const Ma3Feedback &feedback, std::uint64_t now, const S
             }
             if (slot.sent == value)
                 continue;
-            const unsigned status =
-                (is_motor ? 0xb0u : (value ? 0x90u : 0x80u)) + binding.channel - 1;
-            slot.target = value;
-            slot.command_time = now;
-            if (is_motor)
-                last_motor_time_ = now;
-            send({static_cast<unsigned char>(status), static_cast<unsigned char>(binding.number),
-                  static_cast<unsigned char>(value)});
-            slot.sent = value;
-            if (is_motor)
-                slot.last_command = value;
+            send_position(slot, value, now, send);
             --budget;
         }
     } catch (const std::exception &error) {
@@ -175,6 +165,52 @@ void MotorFeedback::tick(const Ma3Feedback &feedback, std::uint64_t now, const S
         error_ = error.what();
     }
 }
+const char *MotorFeedback::diagnostic_block(const MidiControl &control, std::uint64_t now) const {
+    if (active())
+        return "Disarm live feedback first";
+    for (const auto &slot : slots_) {
+        if (slot.map.control == control && is_motor_mode(slot.map.mode)) {
+            if (now < slot.inhibit_until)
+                return "Wait for physical fader movement to settle";
+            if (settling(now))
+                return "Wait for the last motor command to settle";
+            return nullptr;
+        }
+    }
+    return "Select a configured motor binding";
+}
+
+MotorFeedback::Packet MotorFeedback::send_diagnostic(const MidiControl &control, unsigned value,
+                                                     std::uint64_t now, const Send &send) {
+    if (value > 127)
+        throw std::invalid_argument("Motor position must be within 0–127");
+    if (const auto *error = diagnostic_block(control, now))
+        throw std::logic_error(error);
+    for (auto &slot : slots_)
+        if (slot.map.control == control)
+            return send_position(slot, value, now, send);
+    throw std::logic_error("Motor binding is unavailable");
+}
+
+MotorFeedback::Packet MotorFeedback::send_position(Slot &slot, unsigned value, std::uint64_t now,
+                                                   const Send &send) {
+    const auto &binding = *slot.map.feedback;
+    const bool is_motor = motor(slot.map);
+    const unsigned status = (is_motor ? 0xb0u : (value ? 0x90u : 0x80u)) + binding.channel - 1;
+    const Packet packet{static_cast<unsigned char>(status),
+                        static_cast<unsigned char>(binding.number),
+                        static_cast<unsigned char>(value)};
+    slot.target = value;
+    slot.command_time = now;
+    if (is_motor)
+        last_motor_time_ = now;
+    send(packet);
+    slot.sent = value;
+    if (is_motor)
+        slot.last_command = value;
+    return packet;
+}
+
 std::optional<unsigned> MotorFeedback::last_motor(const MidiControl &control) const {
     for (const auto &slot : slots_)
         if (motor(slot.map) && slot.map.control == control)

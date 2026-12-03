@@ -42,45 +42,49 @@ std::string address_for(const ExecutorMapping &map, std::string_view prefix) {
 const char *executor_mode_name(ExecutorMode mode) {
     return names.at(static_cast<unsigned>(mode));
 }
-void validate_mappings(const std::vector<ExecutorMapping> &mappings) {
+bool is_motor_mode(ExecutorMode mode) {
+    return mode == ExecutorMode::Fader || mode == ExecutorMode::FaderCommand;
+}
+bool supports_feedback(ExecutorMode mode) {
+    return is_motor_mode(mode) || mode == ExecutorMode::Go || mode == ExecutorMode::Key;
+}
+const char *mapping_validation_error(const std::vector<ExecutorMapping> &mappings) {
     if (mappings.size() > kMaxExecutorMappings)
-        throw std::invalid_argument("At most 64 executor assignments are supported");
+        return "At most 64 executor assignments are supported";
     unsigned motors = 0;
     for (std::size_t i = 0; i < mappings.size(); ++i) {
         const auto &m = mappings[i];
         if (!valid_midi_control(m.control) || static_cast<unsigned>(m.mode) >= names.size())
-            throw std::invalid_argument("Invalid MIDI control or executor mode");
+            return "Invalid MIDI control or executor mode";
         if (m.target.pool > 9999 || m.target.page > 9999 ||
             (m.mode == ExecutorMode::Page && !m.target.page) || !m.target.executor ||
             m.target.executor > 9999)
-            throw std::invalid_argument("Invalid page, data pool or executor number");
+            return "Invalid page, data pool or executor number";
         if (m.minimum > m.maximum || m.maximum > 100 || !m.sensitivity || m.sensitivity > 100)
-            throw std::invalid_argument("Invalid fader range or encoder sensitivity");
+            return "Invalid fader range or encoder sensitivity";
         if (m.mode != ExecutorMode::Disabled &&
             note_mode(m.mode) != (m.control.kind == MidiKind::Note))
-            throw std::invalid_argument(
-                "Button modes use Note input and fader/encoder modes use CC");
+            return "Button modes use Note input and fader/encoder modes use CC";
         if (m.mode == ExecutorMode::Key && !m.target.pool)
-            throw std::invalid_argument("Held MA3 keys require an explicit data pool");
+            return "Held MA3 keys require an explicit data pool";
         if (command_mode(m.mode) && m.target.pool)
-            throw std::invalid_argument("Command modes use the selected MA3 data pool");
+            return "Command modes use the selected MA3 data pool";
         if (m.feedback) {
-            const bool motor =
-                m.mode == ExecutorMode::Fader || m.mode == ExecutorMode::FaderCommand;
+            const bool motor = is_motor_mode(m.mode);
             const auto &out = *m.feedback;
-            if ((!motor && m.mode != ExecutorMode::Key && m.mode != ExecutorMode::Go) ||
+            if (!supports_feedback(m.mode) ||
                 !valid_midi_control(
                     {motor ? MidiKind::Cc : MidiKind::Note, out.channel, out.number}) ||
                 out.off > 127 || out.on > 127 || (!motor && (!out.on || out.off == out.on)) ||
                 (motor && (m.minimum == m.maximum || ++motors > 9)))
-                throw std::invalid_argument("Invalid feedback assignment or more than nine motors");
+                return "Invalid feedback assignment or more than nine motors";
         }
         for (std::size_t j = 0; j < i; ++j) {
             const auto &other = mappings[j];
             if (m.feedback && other.feedback && m.control.kind == other.control.kind &&
                 m.feedback->channel == other.feedback->channel &&
                 m.feedback->number == other.feedback->number)
-                throw std::invalid_argument("Each MIDI feedback output may be assigned only once");
+                return "Each MIDI feedback output may be assigned only once";
             const auto overlaps = [](const ExecutorMapping &binding, const ExecutorMapping &input) {
                 return binding.feedback && input.mode != ExecutorMode::Disabled &&
                        binding.control.kind == input.control.kind &&
@@ -88,15 +92,21 @@ void validate_mappings(const std::vector<ExecutorMapping> &mappings) {
                        binding.feedback->number == input.control.number;
             };
             if (overlaps(m, other) || overlaps(other, m))
-                throw std::invalid_argument("Feedback output overlaps another routed MIDI input");
+                return "Feedback output overlaps another routed MIDI input";
             if (other.control == m.control)
-                throw std::invalid_argument("Each MIDI control may be assigned only once");
+                return "Each MIDI control may be assigned only once";
             if (m.mode == ExecutorMode::Key && other.mode == ExecutorMode::Key &&
                 m.target.pool == other.target.pool && m.target.executor == other.target.executor &&
                 (!m.target.page || !other.target.page || m.target.page == other.target.page))
-                throw std::invalid_argument("Each MA3 key may be held by only one MIDI control");
+                return "Each MA3 key may be held by only one MIDI control";
         }
     }
+    return nullptr;
+}
+
+void validate_mappings(const std::vector<ExecutorMapping> &mappings) {
+    if (const auto *error = mapping_validation_error(mappings))
+        throw std::invalid_argument(error);
 }
 
 std::string serialize_executor_preferences(const ExecutorPreferences &preferences) {
