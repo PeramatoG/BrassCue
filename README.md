@@ -2,7 +2,7 @@
 
 **Open-source steampunk RGBW lighting controller** — classic Arduino Uno hardware, a desktop Bridge and future MIDI/OSC output options.
 
-> Bench-test prototype. Windows BC1 CLI and a wxWidgets desktop simulator share a multi-universe cue engine; physical display drivers and electrical validation remain pending.
+> Bench-test prototype. Windows BC1 CLI and a wxWidgets desktop simulator share a multi-universe cue engine; REV04 display firmware is integrated; combined bench validation remains pending.
 
 ## Hardware plan
 
@@ -12,7 +12,7 @@
 - ST7735 1.44-inch color TFT and a yellow TM1637 four-character percent display
 - Classic Arduino Uno connected to the PC by USB serial (no native USB-MIDI modification)
 
-See [hardware selection](docs/HARDWARE.md) and [architecture](docs/ARCHITECTURE.md). No electrical pin mapping has been finalized.
+See [hardware selection](docs/HARDWARE.md) and [architecture](docs/ARCHITECTURE.md). REV04 wiring has been individually bench-tested by the builder; combined validation remains pending. See [firmware upload and bench tests](firmware/BrassCueFirmware/README.md).
 
 ## First software milestone: PC simulator
 
