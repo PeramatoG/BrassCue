@@ -25,7 +25,7 @@ Use the verified 5 V-compatible display modules only. Check common ground and co
 
 ## Bench acceptance
 
-- Both displays start blank (TFT backlight can remain lit), then reflect received BC1 STATE.
+- The TM1637 briefly displays 8888 at startup using the library's default timing, then clears. Both displays subsequently reflect received BC1 STATE (TFT backlight can remain lit). Check encoder responsiveness during TM1637 updates; the default timing is slower than the initial experimental timing.
 - GM covers 00–99 on the central digits; 100 uses the last three digits. The display follows the software master, including button presets. The physical GM report has a two-unit deadband and explicit endpoint reporting.
 - TFT shows an additive, saturated RGB approximation of raw RGBW, independent of GM. It paints one row per loop without a framebuffer.
 - Verify all input directions, button press/release, endpoints, stationary fader stability, rapid encoder operation during display updates, reset and USB reconnect. Check combined supply and memory usage. No production-readiness claim until these checks pass.
