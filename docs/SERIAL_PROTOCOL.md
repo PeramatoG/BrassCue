@@ -21,7 +21,7 @@ The receiver rejects malformed records, unknown protocol versions and out-of-ran
 | `BC1 HELLO` | Ask the Arduino to announce READY |
 | `BC1 STATE 255 128 64 0 255` | Current raw R/G/B/W and grandmaster (each 0–255) |
 
-The Bridge sends its state when READY is received, and after accepted changes. The Uno currently stores it in RAM and acknowledges it; a display driver will consume the state in a future PR.
+The Bridge sends its state when READY is received, and after accepted changes. The REV04 firmware stores and acknowledges it, then updates the TM1637 from the logical master and the ST7735 from the raw RGBW mixture. ACK confirms accepted state, not completion of display painting.
 
 ## Windows testing
 
@@ -44,9 +44,9 @@ To output Art-Net to a test receiver, explicitly specify its IPv4 address (repla
 brasscue-bridge.exe --port COM3 --ignore-gm --target 127.0.0.1 --universe 0
 ```
 
-The output uses ArtDmx on UDP 6454, Port-Address 0, slots 1–4 = RGBW. BC1 BTN edges drive the shared room cue engine on provisional slot 5. Until encoders are attached, values remain at startup defaults: R/G/B/W=0 and master=255.
+The output uses ArtDmx on UDP 6454, Port-Address 0, slots 1–4 = RGBW. BC1 BTN edges drive the shared room cue engine on provisional slot 5. Without encoder input, RGBW starts at 0; the physical fader can update the master unless --ignore-gm is selected.
 
-**Limitations**: The connection is not automatically reopened after unplugging; restart the Bridge. A lost serial connection terminates the Bridge with an error. Art-Net refreshes at about 25 Hz; normal exit attempts zero frames. Hard failure cannot guarantee cleanup. Physical display drivers are not implemented. This prototype is for isolated testing, not unattended stage operation.
+**Limitations**: The connection is not automatically reopened after unplugging; restart the Bridge. A lost serial connection terminates the Bridge with an error. Art-Net refreshes at about 25 Hz; normal exit attempts zero frames. Hard failure cannot guarantee cleanup. The REV04 display drivers require combined hardware validation. This prototype is for isolated testing, not unattended stage operation.
 
 ## Next step for GUI COM support
 
@@ -64,9 +64,7 @@ disconnect. Leave Art-Net OFF at startup and report when the CLI or Arduino
 Serial Monitor already owns the port.
 
 Preserve the logical GM on connection and design pickup for the nonmotorized
-fader before enabling hardware takeover. In a later firmware change, render the
-actual RGBW mixture locally on the ST7735 from BC1 state, without a framebuffer
-or streamed pixels. Validate the TM1637's two central GM digits on the bench.
+fader before enabling hardware takeover. The REV04 firmware renders an additive RGB approximation of the RGBW mixture locally on the ST7735, without a framebuffer or streamed pixels. The TM1637 uses the middle digits for 00–99 and the last three for 100. Combined bench validation remains pending.
 
 ## Manual tests before merge
 - Native `ctest` (including `brasscue-serial`) passes on Windows and Linux.
