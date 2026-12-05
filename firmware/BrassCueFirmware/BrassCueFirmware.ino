@@ -16,7 +16,8 @@ constexpr uint8_t kButtonPins[3] = {A3, A4, A5};
 constexpr uint8_t kGrandmasterPin = A0;
 constexpr uint8_t kGmDeadband = 2;
 constexpr uint8_t kTftRows = 1;
-TM1637Display digits(A1, A2, 10);
+// Use the library's default timing, verified in the standalone bench sketch.
+TM1637Display digits(A1, A2);
 Adafruit_ST7735 tft(10, 9, -1); // Hardware SPI; shared Arduino RESET.
 
 brasscue::QuadratureEncoder encoders[4];
@@ -163,11 +164,15 @@ void poll_serial() {
 void setup() {
     // Complete blocking display initialization before announcing READY.
     Serial.begin(115200);
-    digits.setBrightness(2);
-    digits.clear();
     tft.initR(INITR_144GREENTAB);
     tft.setRotation(0);
     tft.fillScreen(ST77XX_BLACK);
+    // Brief visual self-test before READY, independent of host STATE.
+    digits.setBrightness(2);
+    const uint8_t test_segments[4] = {0x7F, 0x7F, 0x7F, 0x7F};
+    digits.setSegments(test_segments);
+    delay(500);
+    digits.clear();
     // D12 is the white encoder input; TFT is write-only.
     // Configure the input pull-ups after hardware SPI initialization.
     for (uint8_t i = 0; i < 4; ++i) {
