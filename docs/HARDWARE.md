@@ -89,12 +89,9 @@ Source: [Adafruit ST7735 graphicstest example](https://github.com/adafruit/Adafr
 8. Prototype the modules one at a time. Avoid relying on this table as an assembly schematic until the RESET circuit, power draw, switch cap mechanics and physical header labels have been checked.
 
 ## Firmware strategy
-- Input scanning uses centralized provisional constants. The sketch emits BC1
-  ENC/BTN/GM records, stores host STATE and acknowledges it at 115200 baud.
+- REV04 pin assignments have been individually bench-tested by the builder, including shared TFT RESET. The sketch emits BC1 ENC/BTN/GM records, stores host STATE and acknowledges it at 115200 baud. GM reports use a two-unit deadband with explicit endpoint reporting.
 - Native tests exercise input decoding/filtering; they do not compile the sketch.
-- Windows CLI is the COM adapter. GUI remains a simulator. TFT and TM1637 drivers,
-  segment glyph approximations, reset circuit, signal levels and power budget
-  require physical verification. Do not infer hardware readiness from GUI output.
+- Windows CLI is the COM adapter. GUI COM integration remains pending. REV04 display drivers are included in the unified firmware; both display modules were tested individually by the builder, but combined operation, current budget, compile-time memory use and input latency remain unverified. See [firmware upload and bench tests](../firmware/BrassCueFirmware/README.md).
 - The software Compact preset mirrors a roughly 168 × 192 mm front: vertical
   100 mm fader and display left, four encoders center, TFT and three buttons right.
   SALA patch 1.5 is editable profile data, never a fixed electrical property.
